@@ -570,7 +570,8 @@ def main():
     # Debian is usr-merged; keep the archive independent of its /lib symlink.
     (modules / 'usr/lib').mkdir(parents=True)
     (modules / 'lib/modules').rename(modules / 'usr/lib/modules')
-    run(['tar', '-czf', target / 'modules.tar.gz', '-C', modules, 'usr/lib/modules'])
+    run(['tar', '--owner=0', '--group=0', '--mode=a=rX,u+w',
+         '-czf', target / 'modules.tar.gz', '-C', modules, 'usr/lib/modules'])
     if disk:
         cpio_spec.append(f'file /modules.tar.gz {target / "modules.tar.gz"} 0644 0 0')
         (work / 'cpio.spec').write_text('\n'.join(cpio_spec) + '\n')
