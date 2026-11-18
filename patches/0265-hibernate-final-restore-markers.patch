@@ -1,0 +1,40 @@
+From 9fc1ceb1eb015c6ec037df72601e7e5039914bd0 Mon Sep 17 00:00:00 2001
+From: TB522FU Local Build <local-build@localhost>
+Date: Thu, 19 Nov 2026 05:02:46 +0800
+Subject: [PATCH] PM: hibernation: mark the final resume steps
+
+The TB522FU log reaches task thaw, with no captured hibernation exit
+message. Mark filesystem thaw, post-hibernation notifications and
+console restoration to show where the hibernating task gets to.
+
+Use the existing PM debug setting and deferred messages so the
+markers do not make the hibernating task take the console lock.
+
+Signed-off-by: TB522FU Local Build <local-build@localhost>
+---
+ kernel/power/hibernate.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/kernel/power/hibernate.c b/kernel/power/hibernate.c
+index c13f68ab7f6e..07b6d55dec80 100644
+--- a/kernel/power/hibernate.c
++++ b/kernel/power/hibernate.c
+@@ -867,11 +867,15 @@ int hibernate(void)
+ 	/* Don't bother checking whether freezer_test_done is true */
+ 	freezer_test_done = false;
+  Exit:
++	pm_deferred_pr_dbg("Thawing filesystems\n");
+ 	filesystems_thaw();
+  Notify:
++	pm_deferred_pr_dbg("Calling post-hibernation notifiers\n");
+ 	pm_notifier_call_chain(PM_POST_HIBERNATION);
+  Restore:
++	pm_deferred_pr_dbg("Restoring console\n");
+ 	pm_restore_console();
++	pm_deferred_pr_dbg("Releasing hibernation context\n");
+ 	hibernate_release();
+  Unlock:
+ 	unlock_system_sleep(sleep_flags);
+-- 
+2.47.3
+

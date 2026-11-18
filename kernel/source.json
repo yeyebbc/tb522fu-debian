@@ -143,7 +143,12 @@
     "patches/0258-ufs-limit-early-recovery-to-runtime-pm.patch",
     "patches/0259-pci-dwc-replay-endpoint-power-on-freeze.patch",
     "patches/0260-genpd-dispatch-selected-noirq-callback.patch",
-    "patches/0261-rpmh-restore-active-tcs-interrupts.patch"
+    "patches/0261-rpmh-restore-active-tcs-interrupts.patch",
+    "patches/0262-gpi-channel-unwind-upstream.patch",
+    "patches/0263-gpi-reset-released-state.patch",
+    "patches/0264-spi-rebuild-gpi-after-hibernation.patch",
+    "patches/0265-hibernate-final-restore-markers.patch",
+    "patches/0266-dpu-log-powered-mdp-clock.patch"
   ],
-  "patched_tree": "034c61a97677f6a7b00b108ccdca19e64dc272ac"
+  "patched_tree": "14a61009488ea61c914ec0a0633e78d54956de20"
 }

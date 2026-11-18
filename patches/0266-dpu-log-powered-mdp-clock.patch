@@ -1,0 +1,128 @@
+From 40a814c8e9cc8f1ef3986d9c9e557c3a95bdbd4d Mon Sep 17 00:00:00 2001
+From: TB522FU Local Build <local-build@localhost>
+Date: Thu, 19 Nov 2026 05:09:33 +0800
+Subject: [PATCH] drm/msm/dpu: log SM8750 display clock registers around sleep
+
+The TB522FU display resumes with a successful clock enable call and
+repeated DSI and vblank timeouts. Record PLL0, MDP mux, divider and
+gate state with the cached DPU rate while the display parent is active.
+
+Use the regmap already bound to the core clock's SM8750 provider.
+Sample just before disabling the clocks and after their successful
+enable. Gate the reads on the existing PM debug setting and the
+Lenovo board match.
+
+Signed-off-by: TB522FU Local Build <local-build@localhost>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c | 66 +++++++++++++++++++++++++
+ 1 file changed, 66 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+index 904ae3b79009..fa4a26733a93 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -12,7 +12,10 @@
+ #include <linux/debugfs.h>
+ #include <linux/dma-buf.h>
+ #include <linux/of_irq.h>
++#include <linux/of_platform.h>
+ #include <linux/pm_opp.h>
++#include <linux/regmap.h>
++#include <linux/suspend.h>
+ 
+ #include <drm/drm_crtc.h>
+ #include <drm/drm_file.h>
+@@ -20,6 +23,8 @@
+ #include <drm/drm_vblank.h>
+ #include <drm/drm_writeback.h>
+ 
++#include <dt-bindings/clock/qcom,sm8750-dispcc.h>
++
+ #include <linux/soc/qcom/ubwc.h>
+ 
+ #include "msm_drv.h"
+@@ -1496,6 +1501,65 @@ static void dpu_kms_qactive_override(struct dpu_kms *dpu_kms, bool enable)
+ 		enable, before, after, dpu_kms->qactive_restore);
+ }
+ 
++static void dpu_y900_log_core_clock(struct device *dev, struct dpu_kms *kms,
++				    const char *phase)
++{
++#ifdef CONFIG_PM_SLEEP_DEBUG
++	/* PLL0 MODE, L, ALPHA, MDP CBCR, MDP CFG_RCGR and MDSS GDSCR. */
++	static const unsigned int offsets[] = {
++		0x0000, 0x0010, 0x0014, 0x8010, 0x8154, 0x9000,
++	};
++	unsigned int values[ARRAY_SIZE(offsets)];
++	struct of_phandle_args core;
++	struct platform_device *provider = NULL;
++	struct regmap *map;
++	int index, ret;
++	size_t i;
++
++	if (!pm_debug_messages_should_print() ||
++	    !of_machine_is_compatible("lenovo,y900") ||
++	    !dev->parent || !pm_runtime_active(dev->parent))
++		return;
++
++	index = of_property_match_string(dev->of_node, "clock-names", "core");
++	if (index < 0)
++		return;
++
++	ret = of_parse_phandle_with_args(dev->of_node, "clocks", "#clock-cells",
++					 index, &core);
++	if (ret)
++		return;
++
++	if (of_device_is_compatible(core.np, "qcom,sm8750-dispcc") &&
++	    core.args_count == 1 && core.args[0] == DISP_CC_MDSS_MDP_CLK)
++		provider = of_find_device_by_node(core.np);
++	of_node_put(core.np);
++	if (!provider)
++		return;
++
++	map = dev_get_regmap(&provider->dev, NULL);
++	if (!map)
++		goto put_provider;
++
++	for (i = 0; i < ARRAY_SIZE(offsets); i++) {
++		ret = regmap_read(map, offsets[i], &values[i]);
++		if (ret) {
++			dev_info(dev, "MDP clock %s register %#x read failed: %d\n",
++				 phase, offsets[i], ret);
++			goto put_provider;
++		}
++	}
++
++	dev_info(dev,
++		 "MDP clock %s CCF=%lu requested=%llu PLL0=%08x/%08x/%08x CBCR=%08x CFG=%08x GDSC=%08x\n",
++		 phase, dpu_kms_get_clk_rate(kms, "core"), kms->perf.core_clk_rate,
++		 values[0], values[1], values[2], values[3], values[4], values[5]);
++
++put_provider:
++	put_device(&provider->dev);
++#endif
++}
++
+ static int __maybe_unused dpu_runtime_suspend(struct device *dev)
+ {
+ 	int i;
+@@ -1505,6 +1569,7 @@ static int __maybe_unused dpu_runtime_suspend(struct device *dev)
+ 	pr_info("DPU_VBIF_BOOT suspend_begin registered=%u hw=%u parent_active=%u\n",
+ 		READ_ONCE(dpu_kms->dev->registered), !!dpu_kms->hw_vbif,
+ 		pm_runtime_active(dev->parent));
++	dpu_y900_log_core_clock(dev, dpu_kms, "suspend");
+ 	/*
+ 	 * The MDSS power domain may collapse as soon as the clocks are gone;
+ 	 * halt the VBIF AXI ports first where the hardware asks for it.
+@@ -1541,6 +1606,7 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
+ 		return rc;
+ 	}
+ 
++	dpu_y900_log_core_clock(dev, dpu_kms, "resume");
+ 	dpu_vbif_axi_halt_release(dpu_kms);
+ 	dpu_kms_qactive_override(dpu_kms, false);
+ 	dpu_vbif_init_memtypes(dpu_kms);
+-- 
+2.47.3
+

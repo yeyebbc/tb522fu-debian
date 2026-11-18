@@ -1,0 +1,186 @@
+From d01da3793fea186fd35a33fc8dc942b5aea569f4 Mon Sep 17 00:00:00 2001
+From: TB522FU Local Build <local-build@localhost>
+Date: Thu, 19 Nov 2026 01:10:21 +0800
+Subject: [PATCH] spi: spi-geni-qcom: rebuild Lenovo Y900 GPI rings after
+ hibernation
+
+A firmware reboot can lose the GPI channel and event contexts.
+The saved SPI controller otherwise keeps handles to those contexts.
+Quiesce the SPI queue and release both channels while the serial engine
+is powered before capturing the snapshot. Require GPI when reinitializing
+the controller before restarting its queue on thaw or restore. Unwind
+the queue and DMA state if freeze fails.
+
+The disposable context follows the Qualcomm deep-sleep sequence in
+drivers/dma/qcom/msm_gpi.c at 91fde529708585fcda4f7a8da34f5eb9da9b163a.
+Use the mainline DMAengine and existing GENI initialization interfaces.
+
+Signed-off-by: TB522FU Local Build <local-build@localhost>
+---
+ drivers/spi/spi-geni-qcom.c | 87 +++++++++++++++++++++++++++++++++----
+ 1 file changed, 79 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/spi/spi-geni-qcom.c b/drivers/spi/spi-geni-qcom.c
+index 62a3c1486593..3e6c243a53d8 100644
+--- a/drivers/spi/spi-geni-qcom.c
++++ b/drivers/spi/spi-geni-qcom.c
+@@ -14,6 +14,7 @@
+ #include <linux/io.h>
+ #include <linux/log2.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_opp.h>
+ #include <linux/pm_runtime.h>
+@@ -625,7 +626,7 @@ static int spi_geni_grab_gpi_chan(struct spi_geni_master *mas)
+ 	return ret;
+ }
+ 
+-static int spi_geni_init(struct spi_geni_master *mas)
++static int spi_geni_init(struct spi_geni_master *mas, bool require_gpi)
+ {
+ 	struct spi_controller *spi = dev_get_drvdata(mas->dev);
+ 	struct geni_se *se = &mas->se;
+@@ -680,6 +681,10 @@ static int spi_geni_init(struct spi_geni_master *mas)
+ 		mas->oversampling = 1;
+ 
+ 	fifo_disable = readl(se->base + GENI_IF_DISABLE_RO) & FIFO_IF_DISABLE;
++	if (require_gpi && !fifo_disable)
++		return dev_err_probe(mas->dev, -ENODEV,
++				     "GPI mode unavailable after restore\n");
++
+ 	switch (fifo_disable) {
+ 	case 1:
+ 		ret = spi_geni_grab_gpi_chan(mas);
+@@ -688,7 +693,7 @@ static int spi_geni_init(struct spi_geni_master *mas)
+ 			geni_se_select_mode(se, GENI_GPI_DMA);
+ 			dev_dbg(mas->dev, "Using GPI DMA mode for SPI\n");
+ 			break;
+-		} else if (ret == -EPROBE_DEFER) {
++		} else if (require_gpi || ret == -EPROBE_DEFER) {
+ 			return ret;
+ 		}
+ 		/*
+@@ -1141,7 +1146,7 @@ static int spi_geni_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = spi_geni_init(mas);
++	ret = spi_geni_init(mas, false);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1185,31 +1190,92 @@ static int spi_geni_runtime_resume(struct device *dev)
+ 	return 0;
+ }
+ 
+-static int spi_geni_suspend(struct device *dev)
++static int spi_geni_quiesce_gpi(struct spi_geni_master *mas)
++{
++	int ret;
++
++	PM_RUNTIME_ACQUIRE_IF_ENABLED(mas->dev, pm);
++	ret = PM_RUNTIME_ACQUIRE_ERR(&pm);
++	if (ret < 0)
++		return ret;
++
++	/* GPI controls the two channels of a SPI engine as a pair. */
++	ret = dmaengine_terminate_sync(mas->tx);
++	if (ret)
++		return ret;
++
++	devm_release_action(mas->dev, spi_geni_release_dma_chan, mas);
++
++	return 0;
++}
++
++static int spi_geni_suspend_controller(struct device *dev, bool freeze)
+ {
+ 	struct spi_controller *spi = dev_get_drvdata(dev);
++	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
++	bool reset_gpi = freeze && mas->cur_xfer_mode == GENI_GPI_DMA &&
++			 of_machine_is_compatible("lenovo,y900");
+ 	int ret;
+ 
++	if (reset_gpi && (!mas->tx || !mas->rx))
++		return -ENODEV;
++
+ 	ret = spi_controller_suspend(spi);
+-	if (ret)
++	if (ret) {
++		if (reset_gpi)
++			spi_controller_resume(spi);
+ 		return ret;
++	}
++
++	/*
++	 * Save the image without live GPI channel contexts. The serial
++	 * engine clocks must be on while tearing down the DMA rings.
++	 */
++	if (reset_gpi) {
++		ret = spi_geni_quiesce_gpi(mas);
++		if (ret)
++			goto resume_controller;
++	}
+ 
+ 	ret = pm_runtime_force_suspend(dev);
+-	if (ret)
+-		spi_controller_resume(spi);
++	if (!ret)
++		return 0;
++
++	/* A failed force suspend leaves runtime PM enabled. */
++	if (reset_gpi && spi_geni_init(mas, true))
++		return ret;
+ 
++resume_controller:
++	spi_controller_resume(spi);
+ 	return ret;
+ }
+ 
++static int spi_geni_suspend(struct device *dev)
++{
++	return spi_geni_suspend_controller(dev, false);
++}
++
++static int spi_geni_freeze(struct device *dev)
++{
++	return spi_geni_suspend_controller(dev, true);
++}
++
+ static int spi_geni_resume(struct device *dev)
+ {
+ 	struct spi_controller *spi = dev_get_drvdata(dev);
++	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
+ 	int ret;
+ 
+ 	ret = pm_runtime_force_resume(dev);
+ 	if (ret)
+ 		return ret;
+ 
++	if (mas->cur_xfer_mode == GENI_GPI_DMA && !mas->tx) {
++		ret = spi_geni_init(mas, true);
++		if (ret)
++			return ret;
++	}
++
+ 	ret = spi_controller_resume(spi);
+ 	if (ret)
+ 		pm_runtime_force_suspend(dev);
+@@ -1219,7 +1285,12 @@ static int spi_geni_resume(struct device *dev)
+ 
+ static const struct dev_pm_ops spi_geni_pm_ops = {
+ 	RUNTIME_PM_OPS(spi_geni_runtime_suspend, spi_geni_runtime_resume, NULL)
+-	SYSTEM_SLEEP_PM_OPS(spi_geni_suspend, spi_geni_resume)
++	.suspend = pm_sleep_ptr(spi_geni_suspend),
++	.resume = pm_sleep_ptr(spi_geni_resume),
++	.freeze = pm_sleep_ptr(spi_geni_freeze),
++	.thaw = pm_sleep_ptr(spi_geni_resume),
++	.poweroff = pm_sleep_ptr(spi_geni_suspend),
++	.restore = pm_sleep_ptr(spi_geni_resume),
+ };
+ 
+ static const struct geni_spi_desc geni_spi = {
+-- 
+2.47.3
+

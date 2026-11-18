@@ -3,6 +3,7 @@
 """Build the pinned RAM, disk-test or installed kernel without device access."""
 from pathlib import Path
 import argparse
+import fcntl
 import gzip
 import hashlib
 import json
@@ -115,6 +116,8 @@ def main():
     parser.add_argument('--busybox', type=Path, default=Path('/usr/bin/busybox'))
     parser.add_argument('--arm64-disk-helpers', type=Path,
                         help='Extracted ARM64 disk utilities and libraries for a local cross-build')
+    parser.add_argument('--reuse-work-from', type=Path,
+                        help='Reuse the Kbuild directory of a verified private installed build')
     parser.add_argument('--profile', choices=['ram', 'disk-test', 'installed'], default='ram')
     parser.add_argument('--root-environment', choices=['debian', 'ubuntu-test', 'fedora45-test', 'maintenance'], default='debian')
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
@@ -127,7 +130,40 @@ def main():
     recipe_commit = capture(['git', '-c', f'safe.directory={ROOT}', '-C', ROOT,
                              'rev-parse', 'HEAD'])
     spec = json.loads((ROOT / 'kernel/source.json').read_text())
+    number = os.environ.get('GITHUB_RUN_NUMBER', '0')
+    assert number.isdigit()
     work = ROOT / 'work'
+    cache = ROOT / '.ccache'
+    prefix = []
+    previous_tree = None
+    if args.reuse_work_from:
+        assert args.profile == 'installed' and args.root_environment == 'debian'
+        previous = args.reuse_work_from.resolve()
+        verification = previous / 'verification.json'
+        assert verification.is_file(), 'The source build must finish offline verification first'
+        report = json.loads(verification.read_text())
+        assert report['result'] == 'offline artifact verification passed'
+        assert report['kernel_release'] != '7.3.0-tb522fu-installed-ci' + number
+        previous_recipe = previous / 'recipe'
+        work = previous_recipe / 'work'
+        assert (work / 'kernel/.git').exists()
+        work_lock = (work / '.private-build.lock').open('a')
+        fcntl.flock(work_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        manifest_path = previous_recipe / 'artifacts/kernel/manifest.json'
+        assert sha(manifest_path) == report['artifact_manifest']['sha256']
+        previous_build = json.loads(manifest_path.read_text())
+        assert previous_build['recipe_commit'] == report['recipe_commit']
+        assert previous_build['source']['commit'] == spec['commit']
+        previous_tree = previous_build['source']['patched_tree']
+        assert previous_tree == report['kernel_tree']
+        prefix = previous_build['source']['applied_patches']
+        assert prefix == spec['applied_patches'][:len(prefix)]
+        assert len(prefix) < len(spec['applied_patches'])
+        for patch in prefix:
+            assert sha(ROOT / patch) == previous_build['patch_sha256'][patch], patch
+        cache = previous_recipe / '.ccache'
+        assert (work / 'kernel-out/include/config/kernel.release').read_text().strip() == report['kernel_release']
+        assert sha(work / 'kernel-out/.config') == previous_build['files']['kernel.config']['sha256']
     source = work / 'kernel'
     out = work / 'kernel-out'
     target = ROOT / 'artifacts/kernel'
@@ -140,8 +176,13 @@ def main():
         run(['git', '-C', source, 'fetch', '--depth=1', 'origin', spec['commit']])
         run(['git', '-C', source, 'checkout', '--detach', 'FETCH_HEAD'])
     assert capture(['git', '-C', source, 'rev-parse', 'HEAD']) == spec['commit']
-    assert not capture(['git', '-C', source, 'status', '--porcelain']), 'Source checkout must be clean'
-    for patch in spec['applied_patches']:
+    if previous_tree:
+        assert capture(['git', '-C', source, 'write-tree']) == previous_tree
+        assert not capture(['git', '-C', source, 'diff', '--name-only'])
+        assert not capture(['git', '-C', source, 'ls-files', '--others', '--exclude-standard'])
+    else:
+        assert not capture(['git', '-C', source, 'status', '--porcelain']), 'Source checkout must be clean'
+    for patch in spec['applied_patches'][len(prefix):]:
         run(['git', '-C', source, 'apply', '--check', '--index', ROOT / patch])
         run(['git', '-C', source, 'apply', '--index', ROOT / patch])
     assert capture(['git', '-C', source, 'write-tree']) == spec['patched_tree'], 'Patched source tree mismatch'
@@ -155,7 +196,7 @@ def main():
     epoch = capture(['git', '-C', source, 'show', '-s', '--format=%ct', 'HEAD'])
     os.environ.update(SOURCE_DATE_EPOCH=epoch, KBUILD_BUILD_TIMESTAMP='@' + epoch,
                       KBUILD_BUILD_USER='builder', KBUILD_BUILD_HOST='tb522fu-ci',
-                      KBUILD_BUILD_VERSION='1', CCACHE_DIR=str(ROOT / '.ccache'))
+                      KBUILD_BUILD_VERSION='1', CCACHE_DIR=str(cache))
     cross = '' if platform.machine() in ['aarch64', 'arm64'] else 'aarch64-linux-gnu-'
     compiler = cross + 'gcc'
     run(['ccache', '--max-size=2G'])
@@ -248,8 +289,6 @@ def main():
     run([source / 'scripts/kconfig/merge_config.sh', '-m', '-O', out, out / '.config',
          source / 'arch/arm64/configs/y900-display.fragment', ROOT / 'configs/ram-probe.fragment'], cwd=source)
     run([source / 'scripts/config', '--file', out / '.config', '--set-str', 'INITRAMFS_SOURCE', cpio])
-    number = os.environ.get('GITHUB_RUN_NUMBER', '0')
-    assert number.isdigit()
     # A stable config avoids invalidating every ccache direct-mode key. The
     # command-line suffix keeps each build/profile ABI uniquely identifiable.
     run([source / 'scripts/config', '--file', out / '.config', '--set-str', 'LOCALVERSION',
@@ -507,7 +546,7 @@ def main():
                              out / 'drivers/gpu/drm/panel/panel-novatek-nt36536.ko'])
     assert re.search(r'^\s+U drm_panel_of_backlight$', panel_symbols, re.M), \
         'Panel/backlight association was compiled out'
-    modules = work / 'modules'
+    modules = work / ('modules-ci' + number if args.reuse_work_from else 'modules')
     run(make + ['modules_install', f'INSTALL_MOD_PATH={modules}', 'INSTALL_MOD_STRIP=1'])
     release = (out / 'include/config/kernel.release').read_text().strip()
     assert release.endswith('-' + args.profile + '-ci' + number) and '+' not in release

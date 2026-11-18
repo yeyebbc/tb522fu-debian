@@ -1,0 +1,52 @@
+From a275da367f801549d8dbd3f7ff58b40b76ad706f Mon Sep 17 00:00:00 2001
+From: TB522FU Local Build <local-build@localhost>
+Date: Thu, 19 Nov 2026 01:10:21 +0800
+Subject: [PATCH] dmaengine: qcom: gpi: clear released state before channel
+ reuse
+
+Hibernation will release the SPI DMA channels before the snapshot and
+reallocate them on thaw or restore. Forget the freed peripheral config
+and only free coherent memory for an allocated ring. If initialization
+fails after the event ring was allocated, send its deallocation command
+before masking the interrupts and releasing the ring.
+
+Signed-off-by: TB522FU Local Build <local-build@localhost>
+---
+ drivers/dma/qcom/gpi.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/dma/qcom/gpi.c b/drivers/dma/qcom/gpi.c
+index c41bfac65ddf..0fa8149a041f 100644
+--- a/drivers/dma/qcom/gpi.c
++++ b/drivers/dma/qcom/gpi.c
+@@ -1381,8 +1381,9 @@ static void gpi_ring_recycle_ev_element(struct gpi_ring *ring)
+ static void gpi_free_ring(struct gpi_ring *ring,
+ 			  struct gpii *gpii)
+ {
+-	dma_free_coherent(gpii->gpi_dev->dev, ring->alloc_size,
+-			  ring->pre_aligned, ring->dma_handle);
++	if (ring->configured)
++		dma_free_coherent(gpii->gpi_dev->dev, ring->alloc_size,
++				  ring->pre_aligned, ring->dma_handle);
+ 	memset(ring, 0, sizeof(*ring));
+ }
+ 
+@@ -1971,6 +1972,7 @@ static int gpi_ch_init(struct gchan *gchan)
+ error_alloc_chan:
+ 	for (i = i - 1; i >= 0; i--)
+ 		gpi_reset_chan(&gpii->gchan[i], GPI_CH_CMD_DE_ALLOC);
++	gpi_send_cmd(gpii, NULL, GPI_EV_CMD_DEALLOC);
+ error_alloc_ev_ring:
+ 	gpi_disable_interrupts(gpii);
+ error_config_int:
+@@ -2014,6 +2016,7 @@ static void gpi_free_chan_resources(struct dma_chan *chan)
+ 	gpi_free_ring(&gchan->ch_ring, gpii);
+ 	vchan_free_chan_resources(&gchan->vc);
+ 	kfree(gchan->config);
++	gchan->config = NULL;
+ 
+ 	write_lock_irq(&gpii->pm_lock);
+ 	gchan->pm_state = DISABLE_STATE;
+-- 
+2.47.3
+
