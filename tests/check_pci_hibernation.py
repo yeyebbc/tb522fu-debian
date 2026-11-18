@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Exercise the actual bus-walk and DWC functions against power/wakeup oracles."""
+"""Check the CI113 PCIe freeze path against mocked link and power hooks."""
 from pathlib import Path
 import os
 import subprocess
@@ -22,14 +22,25 @@ def function(text, signature):
 def check(source):
     common = (source / 'drivers/pci/controller/pci-host-common.c').read_text()
     dwc = (source / 'drivers/pci/controller/dwc/pcie-designware-host.c').read_text()
-    functions = '\n'.join((
+    qcom = (source / 'drivers/pci/controller/dwc/pcie-qcom.c').read_text()
+    functions = [
         function(common, 'static int __pci_host_common_d3cold_possible('),
         function(common, 'bool pci_host_common_d3cold_possible('),
-        function(dwc, 'int dw_pcie_suspend_noirq('),
-    ))
+    ]
+    if 'static int dw_pcie_suspend_noirq_common(' in dwc:
+        functions.append(function(dwc, 'static int dw_pcie_suspend_noirq_common('))
+    functions.append(function(dwc, 'int dw_pcie_suspend_noirq('))
+    if 'int dw_pcie_freeze_noirq(' in dwc:
+        functions.append(function(dwc, 'int dw_pcie_freeze_noirq('))
+    functions.extend([
+        function(qcom, 'static int qcom_pcie_suspend('),
+        function(qcom, 'static int qcom_pcie_suspend_noirq('),
+        function(qcom, 'static int qcom_pcie_freeze_noirq('),
+    ])
     prefix = r'''
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <errno.h>
 typedef uint32_t u32;
@@ -50,6 +61,7 @@ struct dw_pcie_rp { struct pci_host_bridge *bridge; struct ops *ops;
                     bool skip_l23_ready, skip_pwrctrl_off; };
 struct dw_pcie { struct dw_pcie_rp pp; struct device *dev;
                  bool suspended, link; };
+static bool deinit_retained_power;
 static int visits, stopped, deinitialized, pme_calls, pme_error;
 static bool pci_is_enabled(struct pci_dev *p) { return p->enabled; }
 static bool device_may_wakeup(struct device *d) { return d->wake; }
@@ -64,7 +76,35 @@ static int dw_pcie_pme_turn_off(struct dw_pcie *p)
 static u32 dw_pcie_get_ltssm(struct dw_pcie *p)
 { (void)p; return DW_PCIE_LTSSM_L2_IDLE; }
 static void dw_pcie_stop_link(struct dw_pcie *p) { (void)p; stopped++; }
-static void deinit(struct dw_pcie_rp *p) { (void)p; deinitialized++; }
+static void deinit(struct dw_pcie_rp *p)
+{
+    deinit_retained_power = p->skip_pwrctrl_off;
+    deinitialized++;
+}
+struct qcom_pcie {
+    struct dw_pcie *pci;
+    void *icc_mem;
+    void *icc_cpu;
+    bool use_pm_opp;
+};
+static void *dev_get_drvdata(struct device *dev) { return dev->driver; }
+static int icc_disable(void *path) { (void)path; return 0; }
+static int icc_set_bw(void *path, int avg, int peak)
+{
+    (void)path;
+    (void)avg;
+    (void)peak;
+    return 0;
+}
+static void dev_pm_opp_set_opp(struct device *dev, void *opp)
+{
+    (void)dev;
+    (void)opp;
+}
+static int pm_suspend_target_state;
+#define PM_SUSPEND_MEM 3
+#define kBps_to_icc(rate) (rate)
+#define dev_err(...) ((void)0)
 #define mdelay(t) ((void)(t))
 #define udelay(t) ((void)(t))
 #define dev_warn(...) ((void)0)
@@ -88,7 +128,7 @@ int main(void)
     /* Ordinary suspend must keep a D0 endpoint's controller running. */
     assert(!dw_pcie_suspend_noirq(&pci, false));
     assert(!pci.suspended && !stopped && !deinitialized && !pme_calls);
-    /* Forced freeze must shut it down while preserving auxiliary wake power. */
+    /* Other forced L2 entry keeps its existing auxiliary-power policy. */
     assert(!dw_pcie_suspend_noirq(&pci, true));
     assert(pci.suspended && stopped==1 && deinitialized==1 && pme_calls==1);
     assert(pci.pp.skip_pwrctrl_off);
@@ -103,13 +143,43 @@ int main(void)
     /* A wake-enabled endpoint without D3cold PME still vetoes normal suspend. */
     devices[1].dev.wake=true; devices[1].pme=false; pme=false;
     assert(!pci_host_common_d3cold_possible(&bridge, &pme) && !pme);
+
+    struct dw_pcie wifi = {.pp={.bridge=&bridge, .ops=&ops}, .link=true};
+    struct qcom_pcie host = {.pci=&wifi};
+    struct device host_dev = {.driver=&host};
+    devices[1].pme = true;
+    stopped = deinitialized = pme_calls = 0;
+
+    /* Normal Qualcomm suspend/poweroff honours D3cold wake. */
+    assert(!qcom_pcie_suspend_noirq(&host_dev));
+    assert(wifi.suspended && stopped == 1 && deinitialized == 1);
+    assert(wifi.pp.skip_pwrctrl_off && deinit_retained_power);
+
+    /* Reproduce CI113's wake-enabled root port and wake-disabled Wi-Fi. */
+    devices[0].dev.wake = true;
+    devices[0].pme = true;
+    devices[1].dev.wake = false;
+    devices[0].current_state = devices[1].current_state = PCI_D0;
+    assert(!pci_host_common_d3cold_possible(&bridge, &pme) && pme);
+    wifi.suspended = false;
+    assert(!qcom_pcie_freeze_noirq(&host_dev));
+    assert(wifi.suspended && stopped == 2 && deinitialized == 2 && pme_calls == 2);
+    assert(!wifi.pp.skip_pwrctrl_off && !deinit_retained_power);
+
+    /* Freeze must clear stale retention even if the link is already down. */
+    wifi.suspended = false;
+    wifi.link = false;
+    wifi.pp.skip_pwrctrl_off = true;
+    assert(!qcom_pcie_freeze_noirq(&host_dev));
+    assert(wifi.suspended && stopped == 3 && deinitialized == 3 && pme_calls == 2);
+    assert(!wifi.pp.skip_pwrctrl_off && !deinit_retained_power);
     return 0;
 }
 '''
     with tempfile.TemporaryDirectory(prefix='pci-hibernation-') as directory:
         directory = Path(directory)
         source_file = directory / 'check.c'
-        source_file.write_text(prefix + functions + main)
+        source_file.write_text(prefix + '\n'.join(functions) + main)
         binary = directory / 'check'
         subprocess.run([os.environ.get('HOSTCC', 'cc'), '-std=c11', '-Wall',
                         '-Wextra', '-Werror', str(source_file), '-o', str(binary)],

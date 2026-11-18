@@ -140,7 +140,10 @@
     "patches/0255-ufs-clear-saved-link-errors.patch",
     "patches/0256-ufs-factor-wlun-system-suspend.patch",
     "patches/0257-ufs-lock-hibernation-poweroff.patch",
-    "patches/0258-ufs-limit-early-recovery-to-runtime-pm.patch"
+    "patches/0258-ufs-limit-early-recovery-to-runtime-pm.patch",
+    "patches/0259-pci-dwc-replay-endpoint-power-on-freeze.patch",
+    "patches/0260-genpd-dispatch-selected-noirq-callback.patch",
+    "patches/0261-rpmh-restore-active-tcs-interrupts.patch"
   ],
-  "patched_tree": "9708501a32211df0372323e82d187dfe14c347e3"
+  "patched_tree": "034c61a97677f6a7b00b108ccdca19e64dc272ac"
 }

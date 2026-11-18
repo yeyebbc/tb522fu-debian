@@ -113,6 +113,8 @@ def check_keyboard_wiring(dtb):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--busybox', type=Path, default=Path('/usr/bin/busybox'))
+    parser.add_argument('--arm64-disk-helpers', type=Path,
+                        help='Extracted ARM64 disk utilities and libraries for a local cross-build')
     parser.add_argument('--profile', choices=['ram', 'disk-test', 'installed'], default='ram')
     parser.add_argument('--root-environment', choices=['debian', 'ubuntu-test', 'fedora45-test', 'maintenance'], default='debian')
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
@@ -148,6 +150,7 @@ def main():
     check_linear_scanout(source)
     run(['python3', ROOT / 'tests/check_ath12k_reg_ranges.py', source])
     run(['python3', ROOT / 'tests/check_pci_hibernation.py', source])
+    run(['python3', ROOT / 'tests/check_noirq_restore.py', source])
     run(['python3', ROOT / 'tests/check_hibernate_wake_irqs.py', source])
     epoch = capture(['git', '-C', source, 'show', '-s', '--format=%ct', 'HEAD'])
     os.environ.update(SOURCE_DATE_EPOCH=epoch, KBUILD_BUILD_TIMESTAMP='@' + epoch,
@@ -206,26 +209,38 @@ def main():
                       f'file /etc/root-environment {environment_file} 0644 0 0',
                       f'file /bin/disk-root-prepare {ROOT / "configs/disk-root-prepare"} 0755 0 0',
                       'slink /lib/modules /usr/lib/modules 0777 0 0']
-        assert not cross, 'Disk profiles require native ARM64 CI for e2fsck libraries'
         resume = work / 'tb522fu-resume'
         run([compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
              ROOT / 'device/hibernate/resume.c', '-o', resume])
         cpio_spec.append(f'file /sbin/tb522fu-resume {resume} 0755 0 0')
-        tools = ['e2fsck', 'resize2fs', 'mkswap']
-        checkers = [Path(capture(['sh', '-c', 'command -v ' + t])).resolve() for t in tools]
-        libraries = [lib for checker in checkers for lib in
-                     re.findall(r'(/[^\s()]+)', capture(['ldd', checker]))]
-        copied_dirs = {'/lib', '/usr', '/usr/lib', '/sbin'}
-        for library in sorted(set(libraries)):
-            lib = Path(library)
-            for parent in reversed(lib.parents):
-                if str(parent) == '/' or str(parent) in copied_dirs:
-                    continue
-                cpio_spec.append(f'dir {parent} 0755 0 0')
-                copied_dirs.add(str(parent))
-            cpio_spec.append(f'file {lib} {lib.resolve()} 0755 0 0')
-        cpio_spec += [f'file /sbin/{name} {checker} 0755 0 0'
-                      for name, checker in zip(tools, checkers)]
+        if cross:
+            guest = args.arm64_disk_helpers
+            assert guest is not None, 'Cross-built disk profiles need ARM64 disk utilities'
+            helpers = [guest / 'sbin' / name for name in ('e2fsck', 'resize2fs', 'mkswap')]
+            helpers.append(guest / 'lib/ld-linux-aarch64.so.1')
+            libraries = sorted((guest / 'lib/aarch64-linux-gnu').glob('*.so.*'))
+            assert libraries, 'ARM64 shared libraries are missing'
+            cpio_spec += ['dir /lib/aarch64-linux-gnu 0755 0 0']
+            for path in helpers + libraries:
+                header = path.read_bytes()[:20]
+                assert header[:4] == b'\x7fELF' and struct.unpack_from('<H', header, 18)[0] == 183, path
+                cpio_spec.append(f'file /{path.relative_to(guest)} {path.resolve()} 0755 0 0')
+        else:
+            tools = ['e2fsck', 'resize2fs', 'mkswap']
+            checkers = [Path(capture(['sh', '-c', 'command -v ' + t])).resolve() for t in tools]
+            libraries = [lib for checker in checkers for lib in
+                         re.findall(r'(/[^\s()]+)', capture(['ldd', checker]))]
+            copied_dirs = {'/lib', '/usr', '/usr/lib', '/sbin'}
+            for library in sorted(set(libraries)):
+                lib = Path(library)
+                for parent in reversed(lib.parents):
+                    if str(parent) == '/' or str(parent) in copied_dirs:
+                        continue
+                    cpio_spec.append(f'dir {parent} 0755 0 0')
+                    copied_dirs.add(str(parent))
+                cpio_spec.append(f'file {lib} {lib.resolve()} 0755 0 0')
+            cpio_spec += [f'file /sbin/{name} {checker} 0755 0 0'
+                          for name, checker in zip(tools, checkers)]
     (work / 'cpio.spec').write_text('\n'.join(cpio_spec) + '\n')
     cpio = work / 'initramfs.cpio'
     with cpio.open('wb') as stream:

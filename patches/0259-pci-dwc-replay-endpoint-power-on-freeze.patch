@@ -1,0 +1,96 @@
+diff --git a/drivers/pci/controller/dwc/pcie-designware-host.c b/drivers/pci/controller/dwc/pcie-designware-host.c
+index 21830c05d147..a0641d71657d 100644
+--- a/drivers/pci/controller/dwc/pcie-designware-host.c
++++ b/drivers/pci/controller/dwc/pcie-designware-host.c
+@@ -1222,7 +1222,8 @@ static int dw_pcie_pme_turn_off(struct dw_pcie *pci)
+ 	return 0;
+ }
+ 
+-int dw_pcie_suspend_noirq(struct dw_pcie *pci, bool force)
++static int dw_pcie_suspend_noirq_common(struct dw_pcie *pci, bool force,
++					bool keep_pme)
+ {
+ 	bool d3cold_possible, pme_capable = false;
+ 	int ret = 0;
+@@ -1284,7 +1285,7 @@ stop_link:
+ 	 * power off only if device supports PME from D3cold and Vaux is
+ 	 * not supported.
+ 	 */
+-	pci->pp.skip_pwrctrl_off = pme_capable;
++	pci->pp.skip_pwrctrl_off = keep_pme && pme_capable;
+ 	dw_pcie_stop_link(pci);
+ 	if (pci->pp.ops->deinit)
+ 		pci->pp.ops->deinit(&pci->pp);
+@@ -1293,8 +1294,23 @@ stop_link:
+ 
+ 	return ret;
+ }
++
++int dw_pcie_suspend_noirq(struct dw_pcie *pci, bool force)
++{
++	return dw_pcie_suspend_noirq_common(pci, force, true);
++}
+ EXPORT_SYMBOL_GPL(dw_pcie_suspend_noirq);
+ 
++/*
++ * Endpoint state can be lost during a firmware restart. Power it down
++ * during freeze so both thaw and restore replay its power sequence.
++ */
++int dw_pcie_freeze_noirq(struct dw_pcie *pci)
++{
++	return dw_pcie_suspend_noirq_common(pci, true, false);
++}
++EXPORT_SYMBOL_GPL(dw_pcie_freeze_noirq);
++
+ int dw_pcie_resume_noirq(struct dw_pcie *pci)
+ {
+ 	int ret;
+diff --git a/drivers/pci/controller/dwc/pcie-designware.h b/drivers/pci/controller/dwc/pcie-designware.h
+index 887daab4a982..2922d3452556 100644
+--- a/drivers/pci/controller/dwc/pcie-designware.h
++++ b/drivers/pci/controller/dwc/pcie-designware.h
+@@ -860,6 +860,7 @@ const char *dw_pcie_ltssm_status_string(enum dw_pcie_ltssm ltssm);
+ 
+ #ifdef CONFIG_PCIE_DW_HOST
+ int dw_pcie_suspend_noirq(struct dw_pcie *pci, bool force);
++int dw_pcie_freeze_noirq(struct dw_pcie *pci);
+ int dw_pcie_resume_noirq(struct dw_pcie *pci);
+ void dw_handle_msi_irq(struct dw_pcie_rp *pp);
+ void dw_pcie_msi_init(struct dw_pcie_rp *pp);
+@@ -877,6 +878,11 @@ static inline int dw_pcie_suspend_noirq(struct dw_pcie *pci, bool force)
+ 	return 0;
+ }
+ 
++static inline int dw_pcie_freeze_noirq(struct dw_pcie *pci)
++{
++	return 0;
++}
++
+ static inline int dw_pcie_resume_noirq(struct dw_pcie *pci)
+ {
+ 	return 0;
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+index 7223a71ba471..8482efa0eb78 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -2375,7 +2375,7 @@ err_pm_runtime_put:
+ 	return ret;
+ }
+ 
+-static int qcom_pcie_suspend(struct device *dev, bool force)
++static int qcom_pcie_suspend(struct device *dev, bool freeze)
+ {
+ 	struct qcom_pcie *pcie;
+ 	int ret = 0;
+@@ -2384,7 +2384,10 @@ static int qcom_pcie_suspend(struct device *dev, bool force)
+ 	if (!pcie)
+ 		return 0;
+ 
+-	ret = dw_pcie_suspend_noirq(pcie->pci, force);
++	if (freeze)
++		ret = dw_pcie_freeze_noirq(pcie->pci);
++	else
++		ret = dw_pcie_suspend_noirq(pcie->pci, false);
+ 	if (ret)
+ 		return ret;
+ 

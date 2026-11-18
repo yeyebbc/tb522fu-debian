@@ -264,7 +264,7 @@
     "local_commit": "6a06f2e614b201e20969d5e505c841dd7d951269",
     "adaptation": "Original patch and attribution retained; context refreshed for pinned base.",
     "source": "https://lore.kernel.org/all/20261011074433.9187-1-franzelfranzel@gmail.com/",
-    "status": "Pending upstream patch by François Roux; not claimed merged"
+    "status": "Pending upstream patch by Fran\u00e7ois Roux; not claimed merged"
   },
   "0150-q6apm-capture-trigger-lifecycle.patch": {
     "sha256": "94b4ca28bfe229b56f821c0c632bd1cd06d4063a95c42accd8e95ea120705bf1",
@@ -1276,6 +1276,27 @@
     "sha256": "aab0f43904529e9192235136dccb8429bf84ed35f00dc6e581e9d8d35282c79a",
     "license": "Original kernel file license retained",
     "scope": "Keep the lane clock bulk enable idempotent using the same state checked on suspend.",
+    "hardware_tested": false
+  },
+  "0259-pci-dwc-replay-endpoint-power-on-freeze.patch": {
+    "source": "TB522FU stock CNSS2 analysis and CI113 DesignWare restore trace",
+    "reference": "https://github.com/lenovo-basements/android_kernel_lenovo_sm8750-modules/blob/e1f324632d70b2427751820cd48eefc45baab0ce/qcom/opensource/wlan/platform/cnss2/pci.c#L4663",
+    "sha256": "257c9e213840403785606e19ebc03d9769b3adecd4bf17ccc3951e2db99cc27d",
+    "license": "Original kernel file licenses retained",
+    "hardware_tested": false
+  },
+  "0260-genpd-dispatch-selected-noirq-callback.patch": {
+    "source": "CI113 kernel and verified stock GKI genpd dispatch",
+    "reference": "https://android.googlesource.com/kernel/common/+/ab8eb70a71b8/drivers/base/power/domain.c",
+    "sha256": "9e43548e90ee809d7981df6b1dd8da83eba6db09d73a38142a4b18e313874394",
+    "license": "Original kernel file licenses retained",
+    "hardware_tested": false
+  },
+  "0261-rpmh-restore-active-tcs-interrupts.patch": {
+    "source": "TB522FU stock RPMh module and pinned Lenovo kernel source",
+    "reference": "https://github.com/lenovo-basements/android_kernel_lenovo_sm8750/blob/210981a0ad749c30080b853d31bc009d9db0592d/drivers/soc/qcom/rpmh-rsc.c#L1522",
+    "sha256": "0b3e58a7cdd38216a234a6d3dc18e32f2d56d5ef7e5faa369b778af01fd54cfc",
+    "license": "Original kernel file licenses retained",
     "hardware_tested": false
   }
 }

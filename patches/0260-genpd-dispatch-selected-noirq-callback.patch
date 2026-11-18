@@ -1,0 +1,22 @@
+Subject: [PATCH 1/2] pmdomain: Dispatch the selected noirq resume callback
+
+genpd_finish_resume() receives the PM operation for resume, thaw or
+restore. After powering the domain back on, call that operation so the
+driver can restore state lost across a hibernation firmware reboot.
+Keep the ordinary resume path and domain power sequencing unchanged.
+
+Fixes: d9cc34fe0aae ("PM: domains: Consolidate genpd_restore_noirq() and genpd_resume_noirq()")
+
+diff --git a/drivers/pmdomain/core.c b/drivers/pmdomain/core.c
+index 052ec478dfcc..73c9d14814e8 100644
+--- a/drivers/pmdomain/core.c
++++ b/drivers/pmdomain/core.c
+@@ -1625,7 +1625,7 @@ static int genpd_finish_resume(struct device *dev,
+ 			return ret;
+ 	}
+ 
+-	return pm_generic_resume_noirq(dev);
++	return resume_noirq(dev);
+ }
+ 
+ /**

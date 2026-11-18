@@ -1,0 +1,53 @@
+Subject: [PATCH 2/2] soc: qcom: rpmh: Restore active TCS IRQ enables after hibernation
+
+Set the active interrupt enable bits again after a firmware restart,
+using the configured TCS mask and preserving other interrupt enables.
+Serialize the update with normal RSC transactions. Lenovo's shipped
+qcom_rpmh module performs the corresponding read-modify-write at restore.
+
+Link: https://github.com/lenovo-basements/android_kernel_lenovo_sm8750/blob/210981a0ad749c30080b853d31bc009d9db0592d/drivers/soc/qcom/rpmh-rsc.c#L1522
+
+diff --git a/drivers/soc/qcom/rpmh-rsc.c b/drivers/soc/qcom/rpmh-rsc.c
+index f881af35ecfc..df79ad96bd76 100644
+--- a/drivers/soc/qcom/rpmh-rsc.c
++++ b/drivers/soc/qcom/rpmh-rsc.c
+@@ -1155,6 +1155,31 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
+ 	return devm_of_platform_populate(&pdev->dev);
+ }
+ 
++static int rpmh_rsc_restore_noirq(struct device *dev)
++{
++	struct rsc_drv *drv = dev_get_drvdata(dev);
++	u32 mask = drv->tcs[ACTIVE_TCS].mask;
++	void __iomem *reg = drv->tcs_base + drv->regs[RSC_DRV_IRQ_ENABLE];
++	unsigned long flags;
++	u32 enabled;
++
++	if (!mask)
++		return 0;
++
++	/* Serialize with the completion IRQ and borrowed wake TCS updates. */
++	spin_lock_irqsave(&drv->lock, flags);
++	enabled = readl_relaxed(reg);
++	if ((enabled & mask) != mask)
++		writel_relaxed(enabled | mask, reg);
++	spin_unlock_irqrestore(&drv->lock, flags);
++
++	return 0;
++}
++
++static const struct dev_pm_ops rpmh_rsc_pm_ops = {
++	.restore_noirq = rpmh_rsc_restore_noirq,
++};
++
+ static const struct of_device_id rpmh_drv_match[] = {
+ 	{ .compatible = "qcom,rpmh-rsc", },
+ 	{ }
+@@ -1166,6 +1191,7 @@ static struct platform_driver rpmh_driver = {
+ 	.driver = {
+ 		  .name = "rpmh",
+ 		  .of_match_table = rpmh_drv_match,
++		  .pm = pm_sleep_ptr(&rpmh_rsc_pm_ops),
+ 		  .suppress_bind_attrs = true,
+ 	},
+ };
