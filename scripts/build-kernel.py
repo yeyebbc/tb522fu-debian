@@ -145,7 +145,7 @@ def main():
         assert report['result'] == 'offline artifact verification passed'
         assert report['kernel_release'] != '7.3.0-tb522fu-installed-ci' + number
         previous_recipe = previous / 'recipe'
-        work = previous_recipe / 'work'
+        work = (previous_recipe / 'work').resolve()
         assert (work / 'kernel/.git').exists()
         work_lock = (work / '.private-build.lock').open('a')
         fcntl.flock(work_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -161,7 +161,7 @@ def main():
         assert len(prefix) < len(spec['applied_patches'])
         for patch in prefix:
             assert sha(ROOT / patch) == previous_build['patch_sha256'][patch], patch
-        cache = previous_recipe / '.ccache'
+        cache = (previous_recipe / '.ccache').resolve()
         assert (work / 'kernel-out/include/config/kernel.release').read_text().strip() == report['kernel_release']
         assert sha(work / 'kernel-out/.config') == previous_build['files']['kernel.config']['sha256']
     source = work / 'kernel'

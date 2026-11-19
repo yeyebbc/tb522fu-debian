@@ -148,7 +148,8 @@
     "patches/0263-gpi-reset-released-state.patch",
     "patches/0264-spi-rebuild-gpi-after-hibernation.patch",
     "patches/0265-hibernate-final-restore-markers.patch",
-    "patches/0266-dpu-log-powered-mdp-clock.patch"
+    "patches/0266-dpu-log-powered-mdp-clock.patch",
+    "patches/0267-dispcc-restore-mdp-pll0-after-hibernation.patch"
   ],
-  "patched_tree": "14a61009488ea61c914ec0a0633e78d54956de20"
+  "patched_tree": "da3beb6cd51a6005d37c12b016d14970766f5a1f"
 }

@@ -1,0 +1,99 @@
+From 52ca3eed0b561fde37876a4e24db1ddbf8a846c7 Mon Sep 17 00:00:00 2001
+From: TB522FU Local Build <local-build@localhost>
+Date: Thu, 19 Nov 2026 16:25:41 +0800
+Subject: [PATCH] clk: qcom: restore Lenovo MDP PLL0 after hibernation
+
+Firmware leaves the display PLL at 1725 MHz while the restored clock
+framework caches 1251 MHz. Reapply the saved PLL rate before the
+display resumes. Use the existing Taycan rate operation and check
+the register-derived readback.
+
+Link: https://lkml.iu.edu/hypermail/linux/kernel/2610.3/08761.html
+Signed-off-by: TB522FU Local Build <local-build@localhost>
+---
+ drivers/clk/qcom/dispcc-sm8750.c | 57 ++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/drivers/clk/qcom/dispcc-sm8750.c b/drivers/clk/qcom/dispcc-sm8750.c
+index 6620a45ddb6c..60609318fb8d 100644
+--- a/drivers/clk/qcom/dispcc-sm8750.c
++++ b/drivers/clk/qcom/dispcc-sm8750.c
+@@ -11,6 +11,7 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/pm.h>
+ #include <linux/regmap.h>
+ #include <linux/pm_runtime.h>
+ 
+@@ -1910,11 +1911,67 @@ static int disp_cc_sm8750_probe(struct platform_device *pdev)
+ 	return qcom_cc_really_probe(&pdev->dev, &disp_cc_sm8750_desc, regmap);
+ }
+ 
++static int disp_cc_sm8750_restore_early(struct device *dev)
++{
++	const struct clk_ops *ops = &clk_alpha_pll_taycan_elu_ops;
++	struct clk_hw *pll = &disp_cc_pll0.clkr.hw;
++	struct clk_hw *mdp = &disp_cc_mdss_mdp_clk_src.clkr.hw;
++	unsigned long parent_rate, saved_rate, hw_rate, restored_rate;
++	struct clk_hw *parent;
++	int ret;
++
++	if (!of_machine_is_compatible("lenovo,y900") ||
++	    clk_hw_get_parent(mdp) != pll)
++		return 0;
++
++	parent = clk_hw_get_parent(pll);
++	if (!parent)
++		return -ENODEV;
++
++	parent_rate = clk_hw_get_rate(parent);
++	saved_rate = clk_hw_get_rate(pll);
++	if (!parent_rate || !saved_rate)
++		return -EINVAL;
++
++	/*
++	 * The firmware programs PLL0 during boot. CCF still holds the rate
++	 * from the saved kernel when DPU asks for its old operating point.
++	 * Reapply the rate in hardware while the display consumers are
++	 * quiesced, before their restore callbacks can enable scanout.
++	 */
++	hw_rate = ops->recalc_rate(pll, parent_rate);
++	if (!hw_rate)
++		return -EIO;
++	if (hw_rate == saved_rate)
++		return 0;
++
++	ret = ops->set_rate(pll, saved_rate, parent_rate);
++	if (ret)
++		return ret;
++
++	restored_rate = ops->recalc_rate(pll, parent_rate);
++	if (restored_rate != saved_rate) {
++		dev_err(dev, "MDP PLL0 readback %lu Hz, expected %lu Hz\n",
++			restored_rate, saved_rate);
++		return -EIO;
++	}
++
++	dev_info(dev, "restored MDP PLL0 from %lu Hz to %lu Hz\n",
++		 hw_rate, restored_rate);
++
++	return 0;
++}
++
++static const struct dev_pm_ops disp_cc_sm8750_pm_ops = {
++	.restore_early = pm_sleep_ptr(disp_cc_sm8750_restore_early),
++};
++
+ static struct platform_driver disp_cc_sm8750_driver = {
+ 	.probe = disp_cc_sm8750_probe,
+ 	.driver = {
+ 		.name = "disp_cc-sm8750",
+ 		.of_match_table = disp_cc_sm8750_match_table,
++		.pm = pm_sleep_ptr(&disp_cc_sm8750_pm_ops),
+ 	},
+ };
+ 
+-- 
+2.47.3
+
