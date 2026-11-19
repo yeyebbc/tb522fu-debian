@@ -1,0 +1,141 @@
+From e2c13e496fd5018e518836ff0bbb31b420d5c9f1 Mon Sep 17 00:00:00 2001
+From: TB522FU local build <local-build@localhost>
+Date: Thu, 19 Nov 2026 18:22:45 +0800
+Subject: [PATCH] drm/msm/mdss: reset Lenovo display core on hibernation
+ restore
+
+After firmware boots the loading kernel, the saved display driver
+encounters active DPU timing engines. Stopping them removes the video
+FIFO errors but leaves the first DSI command DMA busy. A normal boot
+pulses the MDSS core reset during probe. Reuse that reset on Lenovo
+SM8750 hibernation restore, before UBWC and the child display state
+are reprogrammed.
+
+Defer the reset until the MDSS clocks are enabled and mask the chained
+interrupt during the pulse. Keep suspend, thaw and other boards on
+the normal resume callbacks.
+
+Signed-off-by: TB522FU local build <local-build@localhost>
+---
+ drivers/gpu/drm/msm/msm_mdss.c | 54 +++++++++++++++++++++++++++++++---
+ 1 file changed, 50 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_mdss.c b/drivers/gpu/drm/msm/msm_mdss.c
+index 9087c4b290db..ab1f62150741 100644
+--- a/drivers/gpu/drm/msm/msm_mdss.c
++++ b/drivers/gpu/drm/msm/msm_mdss.c
+@@ -35,6 +35,8 @@ struct msm_mdss {
+ 	struct clk_bulk_data *clocks;
+ 	size_t num_clocks;
+ 	bool is_mdp5;
++	bool restore_reset;
++	int irq;
+ 	struct {
+ 		unsigned long enabled_mask;
+ 		struct irq_domain *domain;
+@@ -228,6 +230,25 @@ static void msm_mdss_6x_setup_ubwc(struct msm_mdss *msm_mdss)
+ 	 (((minor) & 0xfff) << 16) |	\
+ 	 ((step) & 0xffff))
+ 
++static int msm_mdss_reset(struct device *dev);
++
++static void msm_mdss_reset_on_restore(struct msm_mdss *mdss)
++{
++	int ret;
++
++	mdss->restore_reset = false;
++
++	/* The chained handler reads the MDSS registers directly. */
++	disable_irq(mdss->irq);
++	ret = msm_mdss_reset(mdss->dev);
++	enable_irq(mdss->irq);
++
++	if (ret)
++		dev_err(mdss->dev, "MDSS core reset at hibernation restore failed: %d\n", ret);
++	else
++		dev_info(mdss->dev, "MDSS core reset after hibernation\n");
++}
++
+ static int msm_mdss_enable(struct msm_mdss *msm_mdss)
+ {
+ 	int ret, i;
+@@ -258,6 +279,9 @@ static int msm_mdss_enable(struct msm_mdss *msm_mdss)
+ 		return ret;
+ 	}
+ 
++	if (msm_mdss->restore_reset)
++		msm_mdss_reset_on_restore(msm_mdss);
++
+ 	/*
+ 	 * Register access requires MDSS_MDP_CLK, which is not enabled by the
+ 	 * mdss on mdp5 hardware. Skip it for now.
+@@ -309,6 +333,7 @@ static void msm_mdss_destroy(struct msm_mdss *msm_mdss)
+ static int msm_mdss_reset(struct device *dev)
+ {
+ 	struct reset_control *reset;
++	int ret;
+ 
+ 	reset = reset_control_get_optional_exclusive(dev, NULL);
+ 	if (!reset) {
+@@ -319,17 +344,21 @@ static int msm_mdss_reset(struct device *dev)
+ 				     "failed to acquire mdss reset\n");
+ 	}
+ 
+-	reset_control_assert(reset);
++	ret = reset_control_assert(reset);
++	if (ret)
++		goto put_reset;
++
+ 	/*
+ 	 * Tests indicate that reset has to be held for some period of time,
+ 	 * make it one frame in a typical system
+ 	 */
+ 	msleep(20);
+-	reset_control_deassert(reset);
++	ret = reset_control_deassert(reset);
+ 
++put_reset:
+ 	reset_control_put(reset);
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ /*
+@@ -418,6 +447,7 @@ static struct msm_mdss *msm_mdss_init(struct platform_device *pdev, bool is_mdp5
+ 	if (ret)
+ 		return ERR_PTR(ret);
+ 
++	msm_mdss->irq = irq;
+ 	irq_set_chained_handler_and_data(irq, msm_mdss_irq,
+ 					 msm_mdss);
+ 
+@@ -461,8 +491,24 @@ static int __maybe_unused mdss_pm_resume(struct device *dev)
+ 	return mdss_runtime_resume(dev);
+ }
+ 
++static int mdss_pm_restore(struct device *dev)
++{
++	struct msm_mdss *mdss = dev_get_drvdata(dev);
++
++	if (of_machine_is_compatible("lenovo,y900") &&
++	    of_device_is_compatible(dev->of_node, "qcom,sm8750-mdss"))
++		mdss->restore_reset = true;
++
++	return mdss_pm_resume(dev);
++}
++
+ static const struct dev_pm_ops mdss_pm_ops = {
+-	SET_SYSTEM_SLEEP_PM_OPS(mdss_pm_suspend, mdss_pm_resume)
++	.suspend = pm_sleep_ptr(mdss_pm_suspend),
++	.resume = pm_sleep_ptr(mdss_pm_resume),
++	.freeze = pm_sleep_ptr(mdss_pm_suspend),
++	.thaw = pm_sleep_ptr(mdss_pm_resume),
++	.poweroff = pm_sleep_ptr(mdss_pm_suspend),
++	.restore = pm_sleep_ptr(mdss_pm_restore),
+ 	SET_RUNTIME_PM_OPS(mdss_runtime_suspend, mdss_runtime_resume, NULL)
+ };
+ 
+-- 
+2.47.3
+
