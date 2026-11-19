@@ -1,0 +1,69 @@
+From a6a5b51c8c61b8555130ea4aba6114288e8af790 Mon Sep 17 00:00:00 2001
+From: Manivannan Sadhasivam <mani@kernel.org>
+Date: Sat, 14 Nov 2026 07:30:54 +0530
+Subject: [PATCH] PCI: qcom: quiesce host-managed links before shutdown
+
+Backport the v9 shutdown callback for host-managed controllers. Turn
+off their links before system shutdown takes the IOMMU, PHY and
+controller clocks away. Mask the global and chained MSI interrupts
+first, leaving the interrupt domains and endpoint mappings in place.
+
+This kernel does not store qcom_pcie driver data for the firmware-managed
+ECAM path. Keep that path unchanged. Use the existing forced D3cold
+path and leave the hibernation freeze and wake policies as they are.
+
+Link: https://lore.kernel.org/r/20261114-shutdown-v9-4-5430c9f242ed@oss.qualcomm.com
+Signed-off-by: Manivannan Sadhasivam <mani@kernel.org>
+Signed-off-by: Krishna Chaitanya Chundru <krishna.chundru@oss.qualcomm.com>
+Signed-off-by: TB522FU Local Build <local-build@localhost>
+---
+ drivers/pci/controller/dwc/pcie-qcom.c | 29 ++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+index 8482efa0eb78..09fda6fbc4e6 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -2375,6 +2375,34 @@ err_pm_runtime_put:
+ 	return ret;
+ }
+ 
++static void qcom_pcie_shutdown(struct platform_device *pdev)
++{
++	struct qcom_pcie *pcie = platform_get_drvdata(pdev);
++	struct dw_pcie *pci;
++	int ret;
++
++	/* This revision stores driver data for host-managed controllers. */
++	if (!pcie)
++		return;
++
++	pci = pcie->pci;
++	if (pcie->global_irq)
++		disable_irq(pcie->global_irq);
++
++	if (pci->pp.use_imsi_rx)
++		dw_pcie_mask_msi(&pci->pp);
++
++	if (!pci->suspended) {
++		ret = dw_pcie_suspend_noirq(pci, true);
++		if (ret)
++			dev_warn(&pdev->dev, "Failed to stop link for shutdown: %d\n",
++				 ret);
++	}
++
++	pm_runtime_put_sync(&pdev->dev);
++	pm_runtime_disable(&pdev->dev);
++}
++
+ static int qcom_pcie_suspend(struct device *dev, bool freeze)
+ {
+ 	struct qcom_pcie *pcie;
+@@ -2574,6 +2602,7 @@ static const struct dev_pm_ops qcom_pcie_pm_ops = {
+ 
+ static struct platform_driver qcom_pcie_driver = {
+ 	.probe = qcom_pcie_probe,
++	.shutdown = qcom_pcie_shutdown,
+ 	.driver = {
+ 		.name = "qcom-pcie",
+ 		.suppress_bind_attrs = true,

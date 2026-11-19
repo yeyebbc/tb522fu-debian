@@ -153,7 +153,9 @@
     "patches/0268-dsi-log-lenovo-power-transition-commands.patch",
     "patches/0269-dpu-quiesce-lenovo-dsi-timing-after-hibernation.patch",
     "patches/0270-msm-mdss-reset-lenovo-core-after-hibernation.patch",
-    "patches/0271-serial-qcom-geni-reinitialize-on-hibernation-restore.patch"
+    "patches/0271-serial-qcom-geni-reinitialize-on-hibernation-restore.patch",
+    "patches/0272-pci-dwc-mask-msi-before-link-stop.patch",
+    "patches/0273-pci-qcom-quiesce-host-managed-links-on-shutdown.patch"
   ],
-  "patched_tree": "b567355b5c6b8cd5e37ee2cd09ddec379b0fc131"
+  "patched_tree": "8039ebfdedf941eaacf1888a21939aa968315cd0"
 }
