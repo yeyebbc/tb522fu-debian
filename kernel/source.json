@@ -155,7 +155,9 @@
     "patches/0270-msm-mdss-reset-lenovo-core-after-hibernation.patch",
     "patches/0271-serial-qcom-geni-reinitialize-on-hibernation-restore.patch",
     "patches/0272-pci-dwc-mask-msi-before-link-stop.patch",
-    "patches/0273-pci-qcom-quiesce-host-managed-links-on-shutdown.patch"
+    "patches/0273-pci-qcom-quiesce-host-managed-links-on-shutdown.patch",
+    "patches/0274-qcom-smp2p-rebuild-negotiation-after-hibernation.patch",
+    "patches/0275-qcom-pas-stop-before-glink-teardown.patch"
   ],
-  "patched_tree": "8039ebfdedf941eaacf1888a21939aa968315cd0"
+  "patched_tree": "c1e564f468c406fa40e5b672dde709f97254c2d5"
 }
