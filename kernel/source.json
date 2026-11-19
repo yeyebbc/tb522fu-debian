@@ -149,7 +149,8 @@
     "patches/0264-spi-rebuild-gpi-after-hibernation.patch",
     "patches/0265-hibernate-final-restore-markers.patch",
     "patches/0266-dpu-log-powered-mdp-clock.patch",
-    "patches/0267-dispcc-restore-mdp-pll0-after-hibernation.patch"
+    "patches/0267-dispcc-restore-mdp-pll0-after-hibernation.patch",
+    "patches/0268-dsi-log-lenovo-power-transition-commands.patch"
   ],
-  "patched_tree": "da3beb6cd51a6005d37c12b016d14970766f5a1f"
+  "patched_tree": "71e2dd5a32ac34f0799cd29774e0edad0433e468"
 }

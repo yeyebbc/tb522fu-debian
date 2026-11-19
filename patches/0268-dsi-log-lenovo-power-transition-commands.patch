@@ -1,0 +1,158 @@
+From fd0890e7b20e8ce8658d19dc400dd32ce53bad81 Mon Sep 17 00:00:00 2001
+From: TB522FU local build <local-build@localhost>
+Date: Thu, 19 Nov 2026 17:26:27 +0800
+Subject: [PATCH] drm/msm/dsi: trace Lenovo panel commands during PM testing
+
+The panel's first command times out after hibernation even with the
+suspended MDP clock rate restored. The FIFO error summary alone cannot
+distinguish a command DMA underrun from a clock or trigger failure.
+
+With PM debugging active, record the powered hosts' first command
+configuration, clock votes, the timeout registers and the raw FIFO and
+clock latches before clearing them. Limit repeated error messages and
+leave the transfer and interrupt handling unchanged.
+
+Signed-off-by: TB522FU local build <local-build@localhost>
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 63 ++++++++++++++++++++++++++++--
+ 1 file changed, 59 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 5b1edd0b4c8a..44233323c157 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <linux/clk.h>
++#include <linux/clk-provider.h>
+ #include <linux/y900_trace.h>
+ #include <linux/delay.h>
+ #include <linux/dma-mapping.h>
+@@ -18,6 +19,7 @@
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/spinlock.h>
++#include <linux/suspend.h>
+ 
+ #include <video/mipi_display.h>
+ 
+@@ -196,6 +198,7 @@ struct msm_dsi_host {
+ 
+ 	bool registered;
+ 	bool power_on;
++	bool pm_first_xfer_logged;
+ 	bool enabled;
+ 	bool video_engine_started;
+ 	int irq;
+@@ -1527,6 +1530,33 @@ int dsi_dma_base_get_v2(struct msm_dsi_host *msm_host, uint64_t *dma_base)
+ 	return 0;
+ }
+ 
++static bool dsi_y900_pm_trace(struct msm_dsi_host *msm_host)
++{
++#ifdef CONFIG_PM_SLEEP_DEBUG
++	return READ_ONCE(msm_host->power_on) &&
++	       pm_debug_messages_should_print() &&
++	       of_machine_is_compatible("lenovo,y900");
++#else
++	return false;
++#endif
++}
++
++static void dsi_y900_pm_log_dma(struct msm_dsi_host *msm_host, const char *phase)
++{
++	dev_info_ratelimited(&msm_host->pdev->dev,
++			     "DSI PM DMA %s ctrl=%#x status=%#x int=%#x fifo=%#x clk=%#x/%#x lane=%#x trig=%#x dma=%#x sched=%#x\n",
++			     phase, dsi_read(msm_host, REG_DSI_CTRL),
++			     dsi_read(msm_host, REG_DSI_STATUS0),
++			     dsi_read(msm_host, REG_DSI_INTR_CTRL),
++			     dsi_read(msm_host, REG_DSI_FIFO_STATUS),
++			     dsi_read(msm_host, REG_DSI_CLK_STATUS),
++			     dsi_read(msm_host, REG_DSI_CLK_CTRL),
++			     dsi_read(msm_host, REG_DSI_LANE_STATUS),
++			     dsi_read(msm_host, REG_DSI_TRIG_CTRL),
++			     dsi_read(msm_host, REG_DSI_CMD_DMA_CTRL),
++			     dsi_read(msm_host, REG_DSI_DMA_SCHEDULE_CTRL));
++}
++
+ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
+ {
+ 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+@@ -1557,10 +1587,13 @@ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
+ 			dsi_read(msm_host, REG_DSI_STATUS0),
+ 			dsi_read(msm_host, REG_DSI_INTR_CTRL),
+ 			dsi_read(msm_host, REG_DSI_CLK_STATUS));
+-		if (ret == 0)
++		if (ret == 0) {
++			if (dsi_y900_pm_trace(msm_host))
++				dsi_y900_pm_log_dma(msm_host, "timeout");
+ 			ret = -ETIMEDOUT;
+-		else
++		} else {
+ 			ret = len;
++		}
+ 	} else {
+ 		ret = len;
+ 	}
+@@ -1766,11 +1799,19 @@ static void dsi_clk_status(struct msm_dsi_host *msm_host)
+ 	}
+ }
+ 
+-static void dsi_error(struct msm_dsi_host *msm_host)
++static void dsi_error(struct msm_dsi_host *msm_host, u32 isr)
+ {
+ 	/* disable dsi error interrupt */
+ 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_ERROR, 0);
+ 
++	/* Capture the error latches before the handlers clear them. */
++	if (dsi_y900_pm_trace(msm_host))
++		dev_info_ratelimited(&msm_host->pdev->dev,
++				     "DSI PM IRQ isr=%#x fifo=%#x clk=%#x status=%#x\n",
++				     isr, dsi_read(msm_host, REG_DSI_FIFO_STATUS),
++				     dsi_read(msm_host, REG_DSI_CLK_STATUS),
++				     dsi_read(msm_host, REG_DSI_STATUS0));
++
+ 	dsi_clk_status(msm_host);
+ 	dsi_fifo_status(msm_host);
+ 	dsi_ack_err_status(msm_host);
+@@ -1798,7 +1839,7 @@ static irqreturn_t dsi_host_irq(int irq, void *ptr)
+ 	DBG("isr=0x%x, id=%d", isr, msm_host->id);
+ 
+ 	if (isr & DSI_IRQ_ERROR)
+-		dsi_error(msm_host);
++		dsi_error(msm_host, isr);
+ 
+ 	if (isr & DSI_IRQ_VIDEO_DONE)
+ 		complete(&msm_host->video_comp);
+@@ -2327,6 +2368,19 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
+ 	y900_pr("Y900XPREP id=%d ctrl_orig=%#x ctrl_now=%#x\n", msm_host->id,
+ 		msm_host->dma_cmd_ctrl_restore, dsi_read(msm_host, REG_DSI_CTRL));
+ 
++	if (dsi_y900_pm_trace(msm_host) && !msm_host->pm_first_xfer_logged) {
++		msm_host->pm_first_xfer_logged = true;
++		dev_info(&msm_host->pdev->dev,
++			 "DSI PM link rates and gates pixel=%lu/%u byte=%lu/%u esc=%lu/%u\n",
++			 clk_get_rate(msm_host->pixel_clk),
++			 __clk_is_enabled(msm_host->pixel_clk),
++			 clk_get_rate(msm_host->byte_clk),
++			 __clk_is_enabled(msm_host->byte_clk),
++			 clk_get_rate(msm_host->esc_clk),
++			 __clk_is_enabled(msm_host->esc_clk));
++		dsi_y900_pm_log_dma(msm_host, "armed");
++	}
++
+ 	return 0;
+ }
+ 
+@@ -2741,6 +2795,7 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
+ 	dsi_timing_setup(msm_host, is_bonded_dsi);
+ 	dsi_ctrl_enable(msm_host, phy_shared_timings, phy);
+ 
++	msm_host->pm_first_xfer_logged = false;
+ 	msm_host->power_on = true;
+ 	mutex_unlock(&msm_host->dev_mutex);
+ 
+-- 
+2.47.3
+
