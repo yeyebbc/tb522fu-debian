@@ -44,6 +44,8 @@ def exercise(profile='disk-test', fault=None, root_environment=None, swap_layout
             put('/etc/root-environment', root_environment)
         put('/run/placeholder')
         put('/proc/1/exe')
+        put('/sys/power/resume', '0:0\n')
+        put('/sys/power/resume_offset', '8\n')
         for n in range(6):
             name = 'sd' + chr(97 + n)
             scsi = root / f'sys/devices/1d84000.ufs/host0/target0:0:0/0:0:0:{n}'
@@ -66,6 +68,7 @@ def exercise(profile='disk-test', fault=None, root_environment=None, swap_layout
                     swap = disk / 'sda18'
                     swap.mkdir()
                     (swap / 'partition').write_text('18')
+                    (swap / 'dev').write_text('259:2\n')
                     (swap / 'uevent').write_text('PARTNAME=debian-swap\nPARTUUID=' + UUID + '\n')
                     (swap / 'start').write_text('965801984')
                     (swap / 'size').write_text('25165824')
@@ -206,6 +209,7 @@ class RootGuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         inspected = next(i for i, c in enumerate(calls) if c[0] == 'tb522fu-resume')
         self.assertEqual(calls[inspected][1], 'inspect')
+        self.assertNotIn('TB522FU_RESUME_REGISTERED', result.stdout)
         for i, call in enumerate(calls):
             if call[0] in ('mount', 'e2fsck') or call[:2] == ['blockdev', '--setrw']:
                 self.assertGreater(i, inspected)
@@ -214,6 +218,7 @@ class RootGuardTests(unittest.TestCase):
         result, calls, _ = exercise(profile='installed', swap_layout=True, fulltrace=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(next(c for c in calls if c[0] == 'tb522fu-resume')[1], 'resume')
+        self.assertIn('TB522FU_RESUME_REGISTERED: 259:2', result.stdout)
 
     def test_snapshot_or_failed_restore_stops_before_mount_or_fsck(self):
         for profile, fault in [('disk-test', 'snapshot-present'), ('installed', 'resume-returned')]:
@@ -238,6 +243,7 @@ class RootGuardTests(unittest.TestCase):
                 result, calls, _ = exercise(profile=profile, fault=fault, swap_layout=True,
                                             fulltrace=True, early_wcn=True)
                 self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertEqual('TB522FU_RESUME_REGISTERED: 259:2' in result.stdout, accepted)
                 phases = []
                 for call in calls:
                     if call[0] == 'tb522fu-resume':

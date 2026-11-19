@@ -1,0 +1,73 @@
+diff --git a/drivers/clk/qcom/gpucc-sm8750.c b/drivers/clk/qcom/gpucc-sm8750.c
+index 728597d0f82d..5c48fa0f3d9d 100644
+--- a/drivers/clk/qcom/gpucc-sm8750.c
++++ b/drivers/clk/qcom/gpucc-sm8750.c
+@@ -4,6 +4,7 @@
+  */
+ #include <linux/clk-provider.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/regmap.h>
+@@ -459,11 +460,60 @@ static int gpu_cc_sm8750_probe(struct platform_device *pdev)
+ 	return qcom_cc_probe(pdev, &gpu_cc_sm8750_desc);
+ }
+ 
++static int gpu_cc_sm8750_restore_early(struct device *dev)
++{
++	const struct clk_ops *ops = &clk_alpha_pll_taycan_elu_ops;
++	struct clk_alpha_pll *pll = &gpu_cc_pll0;
++	struct regmap *regmap = pll->clkr.regmap;
++	struct clk_hw *hw = &pll->clkr.hw;
++	struct clk_hw *parent;
++	unsigned long rate, parent_rate, old_rate;
++	int ret, i;
++
++	if (!of_machine_is_compatible("lenovo,y900"))
++		return 0;
++
++	parent = clk_hw_get_parent(hw);
++	if (!parent)
++		return -ENODEV;
++	parent_rate = clk_hw_get_rate(parent);
++	rate = clk_hw_get_rate(hw);
++	if (!parent_rate || !rate)
++		return -EINVAL;
++
++	/* Firmware may leave L and alpha zero with the PLL output disabled. */
++	old_rate = ops->recalc_rate(hw, parent_rate);
++	if (!ops->is_enabled(hw))
++		clk_taycan_elu_pll_configure(pll, regmap, pll->config);
++
++	/* Restore the rate cached by CCF before the GMU asks for its clock. */
++	if (ops->recalc_rate(hw, parent_rate) != rate) {
++		ret = ops->set_rate(hw, rate, parent_rate);
++		if (ret)
++			return ret;
++		if (ops->recalc_rate(hw, parent_rate) != rate) {
++			dev_err(dev, "GPU PLL0 rate did not restore\n");
++			return -EIO;
++		}
++	}
++
++	for (i = 0; i < ARRAY_SIZE(gpu_cc_sm8750_critical_cbcrs); i++)
++		qcom_branch_set_clk_en(regmap, gpu_cc_sm8750_critical_cbcrs[i]);
++
++	dev_info(dev, "restored GPU PLL0 from %lu Hz to %lu Hz\n", old_rate, rate);
++	return 0;
++}
++
++static const struct dev_pm_ops gpu_cc_sm8750_pm_ops = {
++	.restore_early = pm_sleep_ptr(gpu_cc_sm8750_restore_early),
++};
++
+ static struct platform_driver gpu_cc_sm8750_driver = {
+ 	.probe = gpu_cc_sm8750_probe,
+ 	.driver = {
+ 		.name = "sm8750-gpucc",
+ 		.of_match_table = gpu_cc_sm8750_match_table,
++		.pm = pm_sleep_ptr(&gpu_cc_sm8750_pm_ops),
+ 	},
+ };
+ module_platform_driver(gpu_cc_sm8750_driver);

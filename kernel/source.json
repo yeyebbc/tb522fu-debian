@@ -164,7 +164,8 @@
     "patches/0279-q6prm-keep-clock-provider-while-dsp-restarts.patch",
     "patches/0280-tb522fu-use-rising-soundwire-core-irqs.patch",
     "patches/0281-soundwire-qcom-quiesce-pm-for-reprobe.patch",
-    "patches/0282-tb522fu-limit-peach-dma-and-log-bhi.patch"
+    "patches/0282-tb522fu-limit-peach-dma-and-log-bhi.patch",
+    "patches/0283-tb522fu-restore-adreno-pll-after-hibernation.patch"
   ],
-  "patched_tree": "5f5fcbb1fb13ebbd7a2f4df240a8c94873281855"
+  "patched_tree": "2730b0bd559d1ee1815d881d03fe64589b336635"
 }

@@ -1,0 +1,217 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-2.0-only
+"""Quiesce and restore the TB522FU peripherals across disk hibernation."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+SYS = Path('/sys')
+STATE = Path('/run/tb522fu-hibernate-devices.json')
+WLAN = SYS / 'bus/pci/devices/0000:01:00.0'
+PORT = SYS / 'bus/pci/devices/0000:00:00.0'
+BUS = SYS / 'class/pci_bus/0000:01'
+AUTOPROBE = SYS / 'bus/pci/drivers_autoprobe'
+WIFI_DRIVER = SYS / 'bus/pci/drivers/ath12k_wifi7_pci'
+BLUETOOTH = SYS / 'bus/serial/devices/serial0-0'
+BT_DRIVER = SYS / 'bus/serial/drivers/hci_uart_qca'
+ADSP = SYS / 'bus/platform/devices/6800000.remoteproc'
+ADSP_SERVICES = SYS / 'bus/rpmsg/devices'
+SOUND = SYS / 'bus/platform/devices/sound'
+TX = SYS / 'bus/platform/devices/7630000.soundwire'
+SOUND_DRIVER = SYS / 'bus/platform/drivers/snd-sc8280xp'
+SWR_DRIVER = SYS / 'bus/platform/drivers/qcom-soundwire'
+Q6PRM = SYS / 'bus/aprbus/devices/gprsvc:service:2:2/driver'
+ALSA_CARDS = Path('/proc/asound/cards')
+
+
+def read(path):
+    return path.read_text().strip()
+
+
+def write(path, value):
+    payload = (value + '\n').encode()
+    fd = os.open(path, os.O_WRONLY | os.O_CLOEXEC)
+    try:
+        if os.write(fd, payload) != len(payload):
+            raise OSError(f'Incomplete write to {path}')
+    finally:
+        os.close(fd)
+
+
+def driver(device):
+    link = device / 'driver'
+    return link.resolve(strict=True) if link.is_symlink() else None
+
+
+def change_driver(device, expected, action):
+    current = driver(device)
+    if current not in (None, expected):
+        raise RuntimeError(f'Unexpected driver for {device.name}')
+    target = expected if action == 'bind' else None
+    if current != target:
+        write(expected / action, device.name)
+    if driver(device) != target:
+        raise RuntimeError(f'{action} failed for {device.name}')
+
+
+def adsp_state():
+    node, = (item for item in (ADSP / 'remoteproc').glob('remoteproc*')
+             if read(item / 'name') == 'adsp')
+    return node / 'state'
+
+
+def set_adsp(state, action, desired):
+    current = read(state)
+    if current not in ('running', 'offline'):
+        raise RuntimeError(f'Unexpected audio DSP state {current}')
+    if current != desired:
+        write(state, action)
+    if read(state) != desired:
+        raise RuntimeError(f'Audio DSP did not reach {desired}')
+
+
+def wifi_port():
+    port = PORT.resolve(strict=True)
+    bus = BUS.resolve(strict=True)
+    if ('1c00000.pcie' not in port.parts or bus.parent.parent != port or
+            read(port / 'vendor') != '0x17cb' or read(port / 'device') != '0x011c' or
+            read(port / 'class') != '0x060400'):
+        raise RuntimeError('Unexpected WLAN root port')
+    return port, bus
+
+
+def validate_wifi(port):
+    if list(port.glob('0000:01:*')) != [WLAN.resolve(strict=True)]:
+        raise RuntimeError('Unexpected WLAN PCI topology')
+    with (WLAN / 'config').open('rb', buffering=0) as config:
+        if config.read(4) != bytes.fromhex('cb170e11'):
+            raise RuntimeError('Unexpected WLAN PCI ID')
+    if read(WLAN / 'iommu_group/type') not in ('DMA', 'DMA-FQ'):
+        raise RuntimeError('WLAN IOMMU translation is unavailable')
+
+
+def restore_wifi():
+    port, bus = wifi_port()
+    if not WLAN.exists():
+        if list(port.glob('0000:01:*')) or read(AUTOPROBE) != '1':
+            raise RuntimeError('Unexpected PCI state before WLAN rescan')
+        # Let the bus recreate the DMA group, then validate it before binding.
+        try:
+            write(AUTOPROBE, '0')
+            write(bus / 'rescan', '1')
+        finally:
+            write(AUTOPROBE, '1')
+    validate_wifi(port)
+    change_driver(WLAN, WIFI_DRIVER, 'bind')
+    wait_for(lambda: any((WLAN / 'net').glob('*')), 'Wi-Fi network interface')
+
+
+def wait_for(check, label):
+    deadline = time.monotonic() + 8
+    while not check():
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'{label} did not return')
+        time.sleep(0.25)
+
+
+def sound_available():
+    return ALSA_CARDS.exists() and 'TB522FU' in read(ALSA_CARDS)
+
+
+def restore_audio(state):
+    set_adsp(adsp_state(), 'start', 'running')
+    required = ('adsp_apps', 'PMIC_RTR_ADSP_APPS', 'pcie_drv', 'mhi_sat')
+    wait_for(lambda: all((ADSP_SERVICES / f'{ADSP.name}:glink-edge.{service}.-1.-1').exists()
+                         for service in required), 'Audio DSP services')
+    if state['sound'] and not sound_available():
+        wait_for(lambda: Q6PRM.is_symlink() and Q6PRM.resolve().name == 'qcom-prm', 'Q6PRM')
+        if not sound_available():
+            change_driver(SOUND, SOUND_DRIVER, 'unbind')
+            change_driver(TX, SWR_DRIVER, 'unbind')
+            change_driver(TX, SWR_DRIVER, 'bind')
+            change_driver(SOUND, SOUND_DRIVER, 'bind')
+        wait_for(sound_available, 'TB522FU sound card')
+
+
+def restore_bluetooth(state):
+    if state['bluetooth']:
+        change_driver(BLUETOOTH, BT_DRIVER, 'bind')
+    if state['bluez']:
+        subprocess.run(['systemctl', '--no-block', 'start', 'bluetooth.service'], check=True, timeout=8)
+
+
+def before(boot):
+    port, _ = wifi_port()
+    wlan_driver = driver(WLAN)
+    bt_driver = driver(BLUETOOTH)
+    if wlan_driver not in (WIFI_DRIVER, None) or bt_driver not in (BT_DRIVER, None):
+        raise RuntimeError('Unexpected radio driver')
+    if wlan_driver:
+        validate_wifi(port)
+    if bt_driver and b'qcom,wcn7861-bt' not in (BLUETOOTH / 'of_node/compatible').read_bytes().split(b'\0'):
+        raise RuntimeError('Unexpected Bluetooth hardware')
+    adsp = adsp_state()
+    dsp = read(adsp)
+    if dsp not in ('running', 'offline'):
+        raise RuntimeError(f'Unexpected audio DSP state {dsp}')
+    state = dict(boot=boot, wifi=wlan_driver == WIFI_DRIVER, bluetooth=bt_driver == BT_DRIVER,
+                 bluez=subprocess.run(['systemctl', 'is-active', '--quiet', 'bluetooth.service'],
+                                      timeout=5).returncode == 0,
+                 adsp=dsp == 'running', sound=sound_available())
+    with tempfile.NamedTemporaryFile(mode='w', dir=STATE.parent, prefix='.tb522fu-hibernate-') as stream:
+        json.dump(state, stream)
+        stream.flush()
+        os.link(stream.name, STATE)
+    if state['bluez']:
+        subprocess.run(['systemctl', 'stop', 'bluetooth.service'], check=True, timeout=8)
+    if state['bluetooth']:
+        change_driver(BLUETOOTH, BT_DRIVER, 'unbind')
+    if state['wifi']:
+        change_driver(WLAN, WIFI_DRIVER, 'unbind')
+        write(WLAN / 'remove', '1')
+        if WLAN.exists():
+            raise RuntimeError('WLAN PCI function remains present')
+    set_adsp(adsp, 'stop', 'offline')
+    print('Prepared TB522FU peripherals for disk hibernation', flush=True)
+
+
+def after(boot):
+    if not STATE.exists():
+        return
+    state = json.loads(read(STATE))
+    if state['boot'] != boot:
+        raise RuntimeError('Peripheral recovery record belongs to a different boot')
+    errors = []
+    for label, operation in (('audio', lambda: restore_audio(state) if state['adsp'] else None),
+                             ('Wi-Fi', restore_wifi if state['wifi'] else lambda: None),
+                             ('Bluetooth', lambda: restore_bluetooth(state))):
+        try:
+            operation()
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            print(f'TB522FU {label} recovery failed ({error})', file=sys.stderr, flush=True)
+            errors.append(label)
+    if errors:
+        raise RuntimeError('Peripheral recovery incomplete for ' + ', '.join(errors))
+    STATE.unlink()
+    print('Recovered TB522FU peripherals after disk hibernation', flush=True)
+
+
+def main():
+    if os.geteuid() != 0 or read(Path('/etc/tb522fu/board')) != 'lenovo-tb522fu':
+        raise RuntimeError('TB522FU peripheral recovery requires the installed Lenovo system')
+    boot = read(Path('/proc/sys/kernel/random/boot_id'))
+    if sys.argv[1:] == ['before']:
+        before(boot)
+    elif sys.argv[1:] == ['after']:
+        after(boot)
+    else:
+        raise SystemExit('Usage: tb522fu-hibernate-devices before|after')
+
+
+if __name__ == '__main__':
+    main()
