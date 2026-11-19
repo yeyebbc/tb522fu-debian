@@ -13,7 +13,8 @@ SOURCE = (Path(__file__).resolve().parents[1] / 'configs/disk-root-prepare').rea
 UUID = '00000000-1111-2222-3333-444444444444'
 
 
-def exercise(profile='disk-test', fault=None, root_environment=None, swap_layout=False, fulltrace=False):
+def exercise(profile='disk-test', fault=None, root_environment=None, swap_layout=False,
+             fulltrace=False, early_wcn=False):
     with tempfile.TemporaryDirectory(prefix='root-guard-') as tmp:
         root = Path(tmp)
         bins = root / 'mockbin'
@@ -31,6 +32,14 @@ def exercise(profile='disk-test', fault=None, root_environment=None, swap_layout
         release = subprocess.check_output(['uname', '-r'], text=True).strip()
         put('/lib/modules/' + release + '/modules.dep', 'fixture')
         put('/etc/boot-profile', profile)
+        if early_wcn:
+            put('/etc/tb522fu-wcn-resume-probe')
+            device = '/sys/bus/platform/devices/wcn7861-pmu'
+            compatible = 'qcom,wcn7861-pmu' if fault != 'wrong-wcn' else 'qcom,wcn7850-pmu'
+            put(device + '/of_node/compatible', compatible + '\0')
+            driver = root / 'sys/bus/platform/drivers/pwrseq-qcom_wcn'
+            driver.mkdir(parents=True)
+            link(device + '/driver', driver)
         if root_environment is not None:
             put('/etc/root-environment', root_environment)
         put('/run/placeholder')
@@ -159,6 +168,14 @@ if name == 'mount' and os.environ.get('FAULT') == 'mount-failure':
     sys.exit(32)
 if name == 'tb522fu-resume' and os.environ.get('FAULT') in ('snapshot-present', 'resume-returned'):
     sys.exit(3)
+if name == 'tb522fu-resume':
+    fault = os.environ.get('FAULT')
+    if fault == 'bad-swap-header':
+        sys.exit(1)
+    if sys.argv[1] == 'inspect' and fault in ('wcn-unavailable', 'resume-succeeded'):
+        sys.exit(3)
+if name == 'modprobe' and sys.argv[-1] == 'pwrseq_qcom_wcn' and os.environ.get('FAULT') == 'wcn-unavailable':
+    sys.exit(1)
 '''
         for name in ('modprobe', 'mdev', 'blockdev', 'mount', 'umount', 'readlink', 'e2fsck', 'tb522fu-resume'):
             path = bins / name
@@ -206,6 +223,30 @@ class RootGuardTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(any(c[0] in ('mount', 'e2fsck') or
                     c[:2] == ['blockdev', '--setrw'] for c in calls))
+
+    def test_early_wcn_probe_respects_swap_guard_and_profile(self):
+        for profile, fault, accepted, sequence in (
+            ('installed', None, True, ['inspect', 'wcn']),
+            ('installed', 'snapshot-present', False, ['inspect', 'wcn', 'resume']),
+            ('installed', 'resume-succeeded', False, ['inspect', 'wcn', 'resume']),
+            ('installed', 'wcn-unavailable', False, ['inspect', 'wcn', 'resume']),
+            ('installed', 'wrong-wcn', True, ['inspect']),
+            ('installed', 'bad-swap-header', False, ['inspect']),
+            ('disk-test', 'snapshot-present', False, ['inspect']),
+        ):
+            with self.subTest(profile=profile, fault=fault):
+                result, calls, _ = exercise(profile=profile, fault=fault, swap_layout=True,
+                                            fulltrace=True, early_wcn=True)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                phases = []
+                for call in calls:
+                    if call[0] == 'tb522fu-resume':
+                        phases.append(call[1])
+                    elif call == ['modprobe', '-v', 'pwrseq_qcom_wcn']:
+                        phases.append('wcn')
+                    elif call[0] in ('mount', 'e2fsck') or call[:2] == ['blockdev', '--setrw']:
+                        self.assertTrue(accepted and phases == sequence, call)
+                self.assertEqual(phases, sequence)
 
     def test_incomplete_swap_layout_fails_before_mount_or_write(self):
         for fault in ('missing-swap', 'wrong-swap-size', 'wrong-swap-start', 'wrong-swap-index'):

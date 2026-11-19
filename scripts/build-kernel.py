@@ -118,12 +118,15 @@ def main():
                         help='Extracted ARM64 disk utilities and libraries for a local cross-build')
     parser.add_argument('--reuse-work-from', type=Path,
                         help='Reuse the Kbuild directory of a verified private installed build')
+    parser.add_argument('--wcn-resume-probe', action='store_true',
+                        help='Run the early WCN7861 probe in a private installed build')
     parser.add_argument('--profile', choices=['ram', 'disk-test', 'installed'], default='ram')
     parser.add_argument('--root-environment', choices=['debian', 'ubuntu-test', 'fedora45-test', 'maintenance'], default='debian')
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
     args = parser.parse_args()
     assert args.root_environment == 'debian' or args.profile == 'disk-test', \
         'Trial directory selection is limited to the bounded test profile'
+    assert not args.wcn_resume_probe or (args.profile == 'installed' and args.reuse_work_from)
     disk = args.profile != 'ram'
     # Actions containers can mount the checkout with a different owner. Trust
     # only this explicitly selected recipe checkout, and validate before build.
@@ -158,7 +161,9 @@ def main():
         assert previous_tree == report['kernel_tree']
         prefix = previous_build['source']['applied_patches']
         assert prefix == spec['applied_patches'][:len(prefix)]
-        assert len(prefix) < len(spec['applied_patches'])
+        if prefix == spec['applied_patches']:
+            assert args.wcn_resume_probe and spec['patched_tree'] == previous_tree
+            assert recipe_commit != report['recipe_commit']
         for patch in prefix:
             assert sha(ROOT / patch) == previous_build['patch_sha256'][patch], patch
         cache = (previous_recipe / '.ccache').resolve()
@@ -219,6 +224,8 @@ def main():
     required = {'grep', 'sed', 'dirname', 'umount', 'sync', 'sh', 'mount', 'mkdir', 'mdev', 'blockdev', 'ip', 'udhcpd', 'telnetd',
                 'setsid', 'sleep', 'seq', 'cat', 'ls', 'ln', 'reboot', 'poweroff', 'dmesg', 'stty',
                 'wget', 'sha256sum', 'tar', 'losetup', 'switch_root', 'cut', 'awk', 'mv', 'killall', 'touch', 'readlink', 'modprobe', 'rm'}
+    if args.wcn_resume_probe:
+        required.add('tr')
     assert required <= applets, required - applets
     scripts = ['ram-probe-init', 'ram-desktop-prepare', 'ram-storage-probe']
     if disk:
@@ -250,6 +257,8 @@ def main():
                       f'file /etc/root-environment {environment_file} 0644 0 0',
                       f'file /bin/disk-root-prepare {ROOT / "configs/disk-root-prepare"} 0755 0 0',
                       'slink /lib/modules /usr/lib/modules 0777 0 0']
+        if args.wcn_resume_probe:
+            cpio_spec.append(f'file /etc/tb522fu-wcn-resume-probe {identity} 0644 0 0')
         resume = work / 'tb522fu-resume'
         run([compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
              ROOT / 'device/hibernate/resume.c', '-o', resume])

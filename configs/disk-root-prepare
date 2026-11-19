@@ -3,6 +3,22 @@
 # Locate and validate the installed root. All other partitions remain read-only.
 set -eu
 export PATH=/bin:/sbin
+
+probe_wcn_for_resume() (
+    node=/sys/bus/platform/devices/wcn7861-pmu
+    [ -r "$node/of_node/compatible" ] || return 1
+    tr '\000' '\n' < "$node/of_node/compatible" | grep -Fxq qcom,wcn7861-pmu || return 1
+    modprobe -v pwrseq_qcom_wcn || return 1
+    for attempt in $(seq 1 10); do
+        if [ -L "$node/driver" ] &&
+           [ "$(readlink -f "$node/driver")" = /sys/bus/platform/drivers/pwrseq-qcom_wcn ]; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+)
+
 [ "$(readlink /proc/1/exe)" = /bin/busybox ]
 [ -s "/lib/modules/$(uname -r)/modules.dep" ]
 modprobe -v phy_qcom_qmp_ufs
@@ -71,7 +87,25 @@ if [ "$size" = 511705088 ]; then
     resume_mode=inspect
     [ "$(cat /etc/boot-profile)" != installed ] || resume_mode=resume
     touch /run/hibernation-guard-pending
-    /sbin/tb522fu-resume "$resume_mode" "/dev/${swap##*/}" "$disk"
+    if [ "$resume_mode" = resume ] && [ -f /etc/tb522fu-wcn-resume-probe ]; then
+        # The private probe applies the board's existing PDC table before
+        # resuming. A cold boot also records whether the early driver bound.
+        header_status=0
+        /sbin/tb522fu-resume inspect "/dev/${swap##*/}" "$disk" || header_status=$?
+        case "$header_status" in 0|3) ;; *) exit "$header_status";; esac
+        if probe_wcn_for_resume; then
+            echo bound > /run/tb522fu-early-wcn-probe
+        else
+            echo unavailable > /run/tb522fu-early-wcn-probe
+        fi
+        if [ "$header_status" = 3 ]; then
+            /sbin/tb522fu-resume resume "/dev/${swap##*/}" "$disk"
+            # Never accept a return to the loading kernel for a pending image.
+            exit 1
+        fi
+    else
+        /sbin/tb522fu-resume "$resume_mode" "/dev/${swap##*/}" "$disk"
+    fi
     rm /run/hibernation-guard-pending
 else
     [ -z "$swap" ]
