@@ -1,0 +1,160 @@
+From 858bb8c2b80739de21c48a12ccd69ab9aa6979a9 Mon Sep 17 00:00:00 2001
+From: TB522FU local build <local-build@localhost>
+Date: Thu, 19 Nov 2026 18:05:48 +0800
+Subject: [PATCH] drm/msm/dpu: quiesce Lenovo DSI timing after hibernation
+
+After firmware reboot both DSI video engines report busy before the
+first panel command. On an image-free return they are idle, and the
+clock rates and gates match. The failing IRQs show video FIFO errors
+without a command DMA underrun.
+
+Observe both DPU timing blocks on the first powered resume of the
+saved Lenovo display. Disconnect any bonded timing and stop active
+generators before the DRM complete callback restores the modeset.
+Leave normal runtime PM and suspend/thaw unchanged.
+
+Signed-off-by: TB522FU local build <local-build@localhost>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c | 42 +++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h |  2 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c     | 30 ++++++++++++++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h     |  1 +
+ 4 files changed, 73 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+index cf76944dbdb8..cd4a7ece1215 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+@@ -322,6 +322,48 @@ static void dpu_hw_intf_enable_timing_engine(
+ 	DPU_REG_WRITE(c, INTF_TIMING_ENGINE_EN, enable != 0);
+ }
+ 
++void dpu_hw_intf_stop_restore_timing(struct dpu_hw_intf *first,
++				     struct dpu_hw_intf *second)
++{
++	struct dpu_hw_intf *links[] = { first, second };
++	bool stop[ARRAY_SIZE(links)] = {};
++	struct dpu_hw_intf *intf;
++	u32 enable, sync, status;
++	int i, ret;
++
++	/* Disconnect bonded timing before stopping either generator. */
++	for (i = 0; i < ARRAY_SIZE(links); i++) {
++		intf = links[i];
++		if (!intf)
++			continue;
++
++		enable = DPU_REG_READ(&intf->hw, INTF_TIMING_ENGINE_EN);
++		sync = DPU_REG_READ(&intf->hw, INTF_DPU_SYNC_CTRL);
++		status = DPU_REG_READ(&intf->hw, INTF_STATUS);
++		pr_info("DPU restore timing intf=%d enable=%#x sync=%#x status=%#x\n",
++			intf->idx - INTF_0, enable, sync, status);
++		if (sync & BIT(0))
++			dpu_hw_intf_enable_dpu_sync_ctrl(intf, false);
++		stop[i] = (enable | status) & BIT(0);
++	}
++
++	for (i = 0; i < ARRAY_SIZE(links); i++) {
++		if (!stop[i])
++			continue;
++
++		intf = links[i];
++		dpu_hw_intf_enable_timing_engine(intf, 0);
++		/* The disable latches at the next frame. */
++		ret = read_poll_timeout(DPU_REG_READ, status, !(status & BIT(0)),
++					200, 40000, false, &intf->hw, INTF_STATUS);
++		if (ret)
++			pr_warn("DPU restore timing intf=%d did not stop, status=%#x\n",
++				intf->idx - INTF_0, status);
++		else
++			pr_info("DPU restore timing intf=%d stopped\n", intf->idx - INTF_0);
++	}
++}
++
+ static void dpu_hw_intf_setup_prg_fetch(
+ 		struct dpu_hw_intf *intf,
+ 		const struct dpu_hw_intf_prog_fetch *fetch)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+index e93b9dfd0094..cd7cc3527208 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+@@ -135,5 +135,7 @@ struct dpu_hw_intf *dpu_hw_intf_init(struct drm_device *dev,
+ 				     const struct dpu_mdss_version *mdss_rev);
+ 
+ void dpu_hw_intf_log_state(struct dpu_hw_intf *intf, const char *stage);
++void dpu_hw_intf_stop_restore_timing(struct dpu_hw_intf *first,
++				     struct dpu_hw_intf *second);
+ 
+ #endif /*_DPU_HW_INTF_H */
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+index fa4a26733a93..16e4a407c8d6 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -36,6 +36,7 @@
+ #include "dpu_crtc.h"
+ #include "dpu_encoder.h"
+ #include "dpu_formats.h"
++#include "dpu_hw_intf.h"
+ #include "dpu_hw_vbif.h"
+ #include "dpu_kms.h"
+ #include "dpu_plane.h"
+@@ -1611,6 +1612,12 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
+ 	dpu_kms_qactive_override(dpu_kms, false);
+ 	dpu_vbif_init_memtypes(dpu_kms);
+ 
++	if (dpu_kms->restore_dsi_timing) {
++		dpu_kms->restore_dsi_timing = false;
++		dpu_hw_intf_stop_restore_timing(dpu_rm_get_intf(&dpu_kms->rm, INTF_1),
++						dpu_rm_get_intf(&dpu_kms->rm, INTF_2));
++	}
++
+ 	drm_for_each_encoder(encoder, ddev)
+ 		dpu_encoder_virt_runtime_resume(encoder);
+ 
+@@ -1618,10 +1625,29 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
+ 	return rc;
+ }
+ 
++static int dpu_pm_restore(struct device *dev)
++{
++	struct msm_drm_private *priv = msm_drm_get_priv(dev);
++
++	/*
++	 * The Lenovo firmware may start both DSI timing engines again while
++	 * booting the restore kernel. Clear any such output once the saved
++	 * DPU is powered, before the DRM complete callback restores display.
++	 */
++	if (of_machine_is_compatible("lenovo,y900") && priv && priv->kms)
++		to_dpu_kms(priv->kms)->restore_dsi_timing = true;
++
++	return pm_runtime_force_resume(dev);
++}
++
+ static const struct dev_pm_ops dpu_pm_ops = {
+ 	SET_RUNTIME_PM_OPS(dpu_runtime_suspend, dpu_runtime_resume, NULL)
+-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+-				pm_runtime_force_resume)
++	.suspend = pm_sleep_ptr(pm_runtime_force_suspend),
++	.resume = pm_sleep_ptr(pm_runtime_force_resume),
++	.freeze = pm_sleep_ptr(pm_runtime_force_suspend),
++	.thaw = pm_sleep_ptr(pm_runtime_force_resume),
++	.poweroff = pm_sleep_ptr(pm_runtime_force_suspend),
++	.restore = pm_sleep_ptr(dpu_pm_restore),
+ 	.prepare = msm_kms_pm_prepare,
+ 	.complete = msm_kms_pm_complete,
+ };
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+index 1036e26f095a..1edf06762f5c 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+@@ -91,6 +91,7 @@ struct dpu_kms {
+ 
+ 	struct platform_device *pdev;
+ 	bool rpm_enabled;
++	bool restore_dsi_timing;
+ 
+ 	struct clk_bulk_data *clocks;
+ 	size_t num_clocks;
+-- 
+2.47.3
+

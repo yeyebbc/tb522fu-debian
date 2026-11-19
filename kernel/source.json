@@ -150,7 +150,8 @@
     "patches/0265-hibernate-final-restore-markers.patch",
     "patches/0266-dpu-log-powered-mdp-clock.patch",
     "patches/0267-dispcc-restore-mdp-pll0-after-hibernation.patch",
-    "patches/0268-dsi-log-lenovo-power-transition-commands.patch"
+    "patches/0268-dsi-log-lenovo-power-transition-commands.patch",
+    "patches/0269-dpu-quiesce-lenovo-dsi-timing-after-hibernation.patch"
   ],
-  "patched_tree": "71e2dd5a32ac34f0799cd29774e0edad0433e468"
+  "patched_tree": "65b55d954c4282c84c708cf88e47b8274378a655"
 }
