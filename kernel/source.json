@@ -161,7 +161,9 @@
     "patches/0276-pm-clk-propagate-resume-errors.patch",
     "patches/0277-soundwire-qcom-check-clock-enables.patch",
     "patches/0278-q6dsp-reapply-lpass-clock-requests.patch",
-    "patches/0279-q6prm-keep-clock-provider-while-dsp-restarts.patch"
+    "patches/0279-q6prm-keep-clock-provider-while-dsp-restarts.patch",
+    "patches/0280-tb522fu-use-rising-soundwire-core-irqs.patch",
+    "patches/0281-soundwire-qcom-quiesce-pm-for-reprobe.patch"
   ],
-  "patched_tree": "5cb3d8385a46e2a7e698fb76a918d8adbe24f218"
+  "patched_tree": "678ccb78dac2b8fb54f1a88db9ecc3a4a51084c7"
 }

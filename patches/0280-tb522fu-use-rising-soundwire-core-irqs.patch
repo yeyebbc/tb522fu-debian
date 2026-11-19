@@ -1,0 +1,28 @@
+arm64: dts: qcom: describe TB522FU SoundWire core interrupts as pulses
+
+The controller programs pulse mode and requests IRQF_TRIGGER_RISING.
+The first probe reprograms the IRQ type from the firmware mapping.
+A later probe fails to map the same hardware line with the old level
+type. Describe both enabled cores as rising-edge interrupts and keep
+the TX wake interrupt level high.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+--- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
++++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+@@ -888,6 +888,7 @@
+ };
+ 
+ &swr1 {
++	interrupts = <GIC_SPI 155 IRQ_TYPE_EDGE_RISING>;
+ 	status = "okay";
+ 	tb522fu_wcd_rx: codec@0,4 {
+ 		compatible = "sdw20217010e00";
+@@ -897,6 +898,8 @@
+ };
+ 
+ &swr2 {
++	interrupts = <GIC_SPI 761 IRQ_TYPE_EDGE_RISING>,
++		     <GIC_SPI 785 IRQ_TYPE_LEVEL_HIGH>;
+ 	status = "okay";
+ 	tb522fu_wcd_tx: codec@0,3 {
+ 		compatible = "sdw20217010e00";
