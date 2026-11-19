@@ -159,7 +159,9 @@
     "patches/0274-qcom-smp2p-rebuild-negotiation-after-hibernation.patch",
     "patches/0275-qcom-pas-stop-before-glink-teardown.patch",
     "patches/0276-pm-clk-propagate-resume-errors.patch",
-    "patches/0277-soundwire-qcom-check-clock-enables.patch"
+    "patches/0277-soundwire-qcom-check-clock-enables.patch",
+    "patches/0278-q6dsp-reapply-lpass-clock-requests.patch",
+    "patches/0279-q6prm-keep-clock-provider-while-dsp-restarts.patch"
   ],
-  "patched_tree": "ff37de23f31860766a51858fcee523a765bbc05c"
+  "patched_tree": "5cb3d8385a46e2a7e698fb76a918d8adbe24f218"
 }
