@@ -106,6 +106,19 @@ if [ "$size" = 511705088 ]; then
     else
         /sbin/tb522fu-resume "$resume_mode" "/dev/${swap##*/}" "$disk"
     fi
+    if [ "$resume_mode" = resume ]; then
+        # Returning here means the installed boot verified an empty swap
+        # header. Register it before any mount so logind can offer Hibernate.
+        resume_dev=$(cat "$swap/dev")
+        if printf '0\n' > /sys/power/resume_offset &&
+           printf '%s\n' "$resume_dev" > /sys/power/resume &&
+           [ "$(cat /sys/power/resume)" = "$resume_dev" ] &&
+           [ "$(cat /sys/power/resume_offset)" = 0 ]; then
+            printf 'TB522FU_RESUME_REGISTERED: %s\n' "$resume_dev"
+        else
+            echo 'TB522FU_RESUME_UNAVAILABLE: could not register the empty swap target'
+        fi
+    fi
     rm /run/hibernation-guard-pending
 else
     [ -z "$swap" ]

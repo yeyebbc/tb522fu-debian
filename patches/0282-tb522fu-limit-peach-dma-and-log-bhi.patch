@@ -1,0 +1,59 @@
+From: TB522FU local build <tb522fu-local@localhost>
+Subject: [LOCAL] wifi: ath12k: test low DMA addresses on Lenovo Y900
+
+Follow the upper end of the stock board's Wi-Fi IOVA aperture by using
+a 2 GiB DMA mask on the Y900 WCN7861 endpoint. The stock aperture extends
+to 0xb0000000, so the 31-bit mask is a narrower standard DMA mask. Keep the
+IOMMU translations and other devices' masks intact.
+
+The protected firmware-reboot test restored the PCIe link at Gen 3 x2
+before losing the system during BHI. Log the BHI DMA address and the
+doorbell boundary when the existing MHI startup debug site is enabled.
+
+Signed-off-by: TB522FU local build <tb522fu-local@localhost>
+---
+diff --git a/drivers/net/wireless/ath/ath12k/pci.c b/drivers/net/wireless/ath/ath12k/pci.c
+--- a/drivers/net/wireless/ath/ath12k/pci.c
++++ b/drivers/net/wireless/ath/ath12k/pci.c
+@@ -7,6 +7,7 @@
+ #include <linux/module.h>
+ #include <linux/interrupt.h>
+ #include <linux/msi.h>
++#include <linux/of.h>
+ #include <linux/pci.h>
+ #include <linux/time.h>
+ #include <linux/vmalloc.h>
+@@ -861,6 +862,12 @@
+ 	}
+ 
+ 	ab_pci->dma_mask = DMA_BIT_MASK(ATH12K_PCI_DMA_MASK);
++	/* Stock firmware maps Wi-Fi DMA below 0xb0000000 on this board.
++	 * Use the 2 GiB DMA mask to compare BHI after a firmware restart.
++	 */
++	if (of_machine_is_compatible("lenovo,y900") &&
++	    of_device_is_compatible(pdev->dev.of_node, "pci17cb,110e"))
++		ab_pci->dma_mask = DMA_BIT_MASK(31);
+ 	ret = dma_set_mask_and_coherent(&pdev->dev, ab_pci->dma_mask);
+ 	if (ret) {
+ 		ath12k_err(ab, "failed to set DMA mask: %d\n", ret);
+diff --git a/drivers/bus/mhi/host/boot.c b/drivers/bus/mhi/host/boot.c
+--- a/drivers/bus/mhi/host/boot.c
++++ b/drivers/bus/mhi/host/boot.c
+@@ -271,13 +271,15 @@
+ 	}
+ 
+ 	session_id = MHI_RANDOM_U32_NONZERO(BHI_TXDB_SEQNUM_BMSK);
+-	dev_dbg(dev, "Starting image download via BHI. Session ID: %u\n",
+-		session_id);
++	dev_dbg(dev, "Starting BHI download: session %u, IOVA %pad, size %zu\n",
++		session_id, &mhi_buf->dma_addr, mhi_buf->len);
+ 	mhi_write_reg(mhi_cntrl, base, BHI_STATUS, 0);
+ 	mhi_write_reg(mhi_cntrl, base, BHI_IMGADDR_HIGH, upper_32_bits(mhi_buf->dma_addr));
+ 	mhi_write_reg(mhi_cntrl, base, BHI_IMGADDR_LOW, lower_32_bits(mhi_buf->dma_addr));
+ 	mhi_write_reg(mhi_cntrl, base, BHI_IMGSIZE, mhi_buf->len);
++	dev_dbg(dev, "BHI buffer programmed, issuing doorbell\n");
+ 	mhi_write_reg(mhi_cntrl, base, BHI_IMGTXDB, session_id);
++	dev_dbg(dev, "BHI doorbell issued\n");
+ 	read_unlock_bh(pm_lock);
+ 
+ 	/* Wait for the image download to complete */

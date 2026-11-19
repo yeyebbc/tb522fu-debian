@@ -163,7 +163,8 @@
     "patches/0278-q6dsp-reapply-lpass-clock-requests.patch",
     "patches/0279-q6prm-keep-clock-provider-while-dsp-restarts.patch",
     "patches/0280-tb522fu-use-rising-soundwire-core-irqs.patch",
-    "patches/0281-soundwire-qcom-quiesce-pm-for-reprobe.patch"
+    "patches/0281-soundwire-qcom-quiesce-pm-for-reprobe.patch",
+    "patches/0282-tb522fu-limit-peach-dma-and-log-bhi.patch"
   ],
-  "patched_tree": "678ccb78dac2b8fb54f1a88db9ecc3a4a51084c7"
+  "patched_tree": "5f5fcbb1fb13ebbd7a2f4df240a8c94873281855"
 }

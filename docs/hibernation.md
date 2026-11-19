@@ -409,8 +409,12 @@ ANY filesystem mount, including read-only mounts. No private UUID or per-device
 boot argument is sent to CI. The helper validates swap size/version/header and
 restores only a recognized hibernation image. A restore that returns to the new
 kernel is fatal, even if the sysfs write reported success; it must not continue
-to fsck or mount. Bounded disk-test kernels inspect and refuse a pending image
-instead of trying to restore an image from a different kernel.
+to fsck or mount. On an empty target, the installed initramfs registers the
+validated swap device and zero offset before any mount. This gives logind a
+configured resume target on this non-EFI boot. A registration failure leaves
+ordinary boot available. Bounded disk-test kernels inspect the header and
+refuse a pending image.
+[systemd 257 hibernation checks](https://github.com/systemd/systemd/blob/v257/src/shared/hibernate-util.c#L410-L429)
 
 The explicit `maintenance` root environment is restricted to the bounded
 disk-test profile. It exposes the existing read-only USB maintenance channel
@@ -446,9 +450,12 @@ The runtime preflight checks the private selected image, kernel, partition and
 swap identities, empty header, active swap, resume device and free-space budget.
 Its setup mode configures only an EMPTY target; it must never attempt a late
 restore after root is mounted. The prepared systemd drop-ins prohibit RAM,
-hybrid and suspend-then-hibernate modes. Reboot is the initial test mode; change
-to shutdown only after a verified restore. Startup return protection must be
-retired before creating a snapshot.
+hybrid and suspend-then-hibernate modes. The GNOME action's staged systemd
+configuration powers off after saving the image. The protected firmware-reboot
+probe explicitly selects its own diagnostic mode. Install the menu configuration
+only after a signed-in desktop passes the battery power-off test. Startup return
+protection must be retired before creating a snapshot.
+[systemd sleep configuration](https://www.freedesktop.org/software/systemd/man/latest/systemd-sleep.conf.html) · [Kernel power-off mode](https://docs.kernel.org/admin-guide/pm/sleep-states.html#disk)
 
 `hibernate-sleep@tb522fu.local` is a separately selectable GNOME48 action and is
 staged disabled. It requires a root-owned acceptance marker and uses logind's
