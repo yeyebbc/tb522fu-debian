@@ -166,7 +166,8 @@
     "patches/0281-soundwire-qcom-quiesce-pm-for-reprobe.patch",
     "patches/0282-tb522fu-limit-peach-dma-and-log-bhi.patch",
     "patches/0283-tb522fu-restore-adreno-pll-after-hibernation.patch",
-    "patches/0284-tb522fu-resequence-keyboard-power-after-hibernation.patch"
+    "patches/0284-tb522fu-resequence-keyboard-power-after-hibernation.patch",
+    "patches/0285-tb522fu-restore-dock-uart-clock-divider.patch"
   ],
-  "patched_tree": "8e34d177d1c3a7b11c0ac39565598ee320c971cb"
+  "patched_tree": "8f6bbfbd6fc32a19f118418532eb1dc118bc2d43"
 }
