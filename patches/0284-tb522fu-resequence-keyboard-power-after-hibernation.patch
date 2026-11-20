@@ -1,0 +1,162 @@
+diff --git a/drivers/input/misc/lenovo-yoga-keyboard.c b/drivers/input/misc/lenovo-yoga-keyboard.c
+--- a/drivers/input/misc/lenovo-yoga-keyboard.c
++++ b/drivers/input/misc/lenovo-yoga-keyboard.c
+@@ -24,6 +24,7 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/pinctrl/consumer.h>
++#include <linux/pm.h>
+ #include <linux/serdev.h>
+ #include <linux/workqueue.h>
+ 
+@@ -94,7 +95,7 @@
+ 	DECLARE_BITMAP(consumer_keys, KEY_CNT);
+ 	DECLARE_BITMAP(reported, KEY_CNT);
+ 	int detect_irq, lid_irq;
+-	bool opened, irqs_enabled, stopping, powered, lid_closed;
++	bool opened, irqs_enabled, stopping, powered, lid_closed, hibernating;
+ 	u64 frames, rejected, key_reports, touch_reports, sync_reports;
+ };
+ 
+@@ -196,7 +197,7 @@
+ 	int length;
+ 
+ 	mutex_lock(&kb->lock);
+-	if (kb->stopping || !kb->powered)
++	if (kb->stopping || kb->hibernating || !kb->powered)
+ 		goto out;
+ 	for (i = 0; i < count; i++) {
+ 		length = ly_receive_byte(&kb->receiver, data[i], kb->payload);
+@@ -269,7 +270,7 @@
+ 		return length;
+ 
+ 	mutex_lock(&kb->lock);
+-	if (kb->stopping || !kb->powered || kb->lid_closed) {
++	if (kb->stopping || kb->hibernating || !kb->powered || kb->lid_closed) {
+ 		mutex_unlock(&kb->lock);
+ 		return -ENODEV;
+ 	}
+@@ -325,7 +326,7 @@
+ 	mutex_lock(&kb->tx_lock);
+ 	mutex_lock(&kb->lock);
+ 	kb->backlight_level = level;
+-	apply = kb->powered && !kb->lid_closed && !kb->stopping;
++	apply = kb->powered && !kb->lid_closed && !kb->stopping && !kb->hibernating;
+ 	kb->restore_backlight = !kb->stopping;
+ 	mutex_unlock(&kb->lock);
+ 	if (apply)
+@@ -344,7 +345,7 @@
+ 	mutex_lock(&kb->tx_lock);
+ 	mutex_lock(&kb->lock);
+ 	restore = kb->restore_backlight && kb->powered &&
+-		  !kb->lid_closed && !kb->stopping;
++		  !kb->lid_closed && !kb->stopping && !kb->hibernating;
+ 	level = kb->backlight_level;
+ 	mutex_unlock(&kb->lock);
+ 	if (restore) {
+@@ -402,7 +403,7 @@
+ 
+ 	mutex_lock(&kb->tx_lock);
+ 	mutex_lock(&kb->lock);
+-	if (kb->stopping)
++	if (kb->stopping || kb->hibernating)
+ 		goto out;
+ 	attached = gpiod_get_value_cansleep(kb->detect);
+ 	if (attached < 0) {
+@@ -429,19 +430,20 @@
+ {
+ 	struct ly_keyboard *kb = data;
+ 
+-	if (!READ_ONCE(kb->stopping))
++	if (!READ_ONCE(kb->stopping) && !READ_ONCE(kb->hibernating))
+ 		mod_delayed_work(system_wq, &kb->detect_work, msecs_to_jiffies(50));
+ 	return IRQ_HANDLED;
+ }
+ 
+-static irqreturn_t ly_lid_irq(int irq, void *data)
+-{
+-	struct ly_keyboard *kb = data;
++static void ly_update_lid(struct ly_keyboard *kb)
++{
+ 	int closed;
+ 
+ 	mutex_lock(&kb->lock);
++	if (kb->stopping || kb->hibernating)
++		goto out;
+ 	closed = gpiod_get_value_cansleep(kb->lid);
+-	if (!kb->stopping && closed >= 0) {
++	if (closed >= 0) {
+ 		kb->lid_closed = closed;
+ 		if (kb->powered)
+ 			gpiod_set_value_cansleep(kb->mode, !closed);
+@@ -452,9 +454,61 @@
+ 		input_report_switch(kb->switches, SW_LID, closed);
+ 		input_sync(kb->switches);
+ 	}
+-	mutex_unlock(&kb->lock);
++out:
++	mutex_unlock(&kb->lock);
++}
++
++static irqreturn_t ly_lid_irq(int irq, void *data)
++{
++	ly_update_lid(data);
+ 	return IRQ_HANDLED;
+ }
++
++static int ly_hibernate_quiesce(struct device *dev)
++{
++	struct ly_keyboard *kb = dev_get_drvdata(dev);
++
++	mutex_lock(&kb->lock);
++	WRITE_ONCE(kb->hibernating, true);
++	mutex_unlock(&kb->lock);
++
++	cancel_delayed_work_sync(&kb->detect_work);
++	cancel_work_sync(&kb->backlight_work);
++	mutex_lock(&kb->tx_lock);
++	mutex_lock(&kb->lock);
++	/*
++	 * Save the GPIO bank with the dock rails off. A bulk GPIO restore
++	 * cannot reproduce the rail and mode timing in ly_power_on().
++	 */
++	ly_power_off(kb);
++	mutex_unlock(&kb->lock);
++	mutex_unlock(&kb->tx_lock);
++
++	dev_info(dev, "dock power quiesced for hibernation\n");
++	return 0;
++}
++
++static int ly_hibernate_rearm(struct device *dev)
++{
++	struct ly_keyboard *kb = dev_get_drvdata(dev);
++
++	mutex_lock(&kb->lock);
++	WRITE_ONCE(kb->hibernating, false);
++	mutex_unlock(&kb->lock);
++
++	/* The lid or dock may have moved while the tablet was off. */
++	ly_update_lid(kb);
++	mod_delayed_work(system_wq, &kb->detect_work, 0);
++	dev_info(dev, "dock attachment recheck queued after hibernation\n");
++	return 0;
++}
++
++static const struct dev_pm_ops ly_hibernate_pm_ops = {
++	.freeze = pm_sleep_ptr(ly_hibernate_quiesce),
++	.thaw = pm_sleep_ptr(ly_hibernate_rearm),
++	.poweroff = pm_sleep_ptr(ly_hibernate_quiesce),
++	.restore = pm_sleep_ptr(ly_hibernate_rearm),
++};
+ 
+ static ssize_t statistics_show(struct device *dev, struct device_attribute *attr, char *buf)
+ {
+@@ -680,6 +734,7 @@
+ 		.name = "lenovo-yoga-keyboard",
+ 		.of_match_table = ly_of_match,
+ 		.dev_groups = ly_groups,
++		.pm = pm_sleep_ptr(&ly_hibernate_pm_ops),
+ 	},
+ };
+ module_serdev_device_driver(ly_driver);
