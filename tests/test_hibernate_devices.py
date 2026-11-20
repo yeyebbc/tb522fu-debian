@@ -74,6 +74,32 @@ class HibernateDeviceTests(unittest.TestCase):
             self.runtime['after']('boot')
         self.assertTrue(self.state.is_file())
 
+    def test_post_hook_restores_audio_and_leaves_routine_recovery_armed(self):
+        record = dict(boot='boot', adsp=True, sound=True, wifi=False, bluetooth=False,
+                      bluez=False, auto_hibern8=150000)
+        self.state.write_text(json.dumps(record))
+        audio, timer = Mock(), Mock()
+        with patch.dict(self.runtime, restore_audio=audio, set_auto_hibern8=timer), patch('builtins.print'):
+            self.runtime['audio_before_thaw']('boot')
+            audio.assert_called_once_with(record)
+            timer.assert_not_called()
+            self.assertEqual(json.loads(self.state.read_text()), record)
+            self.runtime['after']('boot')
+        self.assertEqual(audio.call_count, 2)
+        timer.assert_called_once_with(150000)
+        self.assertFalse(self.state.exists())
+
+    def test_post_hook_requires_this_boot_and_a_previously_running_dsp(self):
+        audio = Mock()
+        with patch.dict(self.runtime, restore_audio=audio):
+            self.runtime['audio_before_thaw']('boot')
+            self.state.write_text(json.dumps(dict(boot='boot', adsp=False)))
+            self.runtime['audio_before_thaw']('boot')
+            self.state.write_text(json.dumps(dict(boot='other', adsp=True)))
+            with self.assertRaisesRegex(RuntimeError, 'different boot'):
+                self.runtime['audio_before_thaw']('boot')
+        audio.assert_not_called()
+
     def test_rescan_failure_restores_autoprobe(self):
         port = self.directory / 'port'
         port.mkdir()

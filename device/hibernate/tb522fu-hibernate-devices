@@ -201,12 +201,27 @@ def before(boot):
     print('Prepared TB522FU peripherals for disk hibernation', flush=True)
 
 
-def after(boot):
-    if not STATE.exists():
-        return
-    state = json.loads(read(STATE))
+def recovery_state(boot):
+    try:
+        state = json.loads(read(STATE))
+    except FileNotFoundError:
+        return None
     if state['boot'] != boot:
         raise RuntimeError('Peripheral recovery record belongs to a different boot')
+    return state
+
+
+def audio_before_thaw(boot):
+    state = recovery_state(boot)
+    if state is not None and state['adsp']:
+        restore_audio(state)
+        print('Recovered TB522FU audio DSP in hibernate post hook', flush=True)
+
+
+def after(boot):
+    state = recovery_state(boot)
+    if state is None:
+        return
     errors = []
     for label, operation in (
         ('audio', lambda: restore_audio(state) if state['adsp'] else None),
@@ -233,8 +248,10 @@ def main():
         before(boot)
     elif sys.argv[1:] == ['after']:
         after(boot)
+    elif sys.argv[1:] == ['audio-before-thaw']:
+        audio_before_thaw(boot)
     else:
-        raise SystemExit('Usage: tb522fu-hibernate-devices before|after')
+        raise SystemExit('Usage: tb522fu-hibernate-devices before|audio-before-thaw|after')
 
 
 if __name__ == '__main__':

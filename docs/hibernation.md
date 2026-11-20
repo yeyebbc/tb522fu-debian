@@ -457,6 +457,14 @@ only after a signed-in desktop passes the battery power-off test. Startup return
 protection must be retired before creating a snapshot.
 [systemd sleep configuration](https://www.freedesktop.org/software/systemd/man/latest/systemd-sleep.conf.html) · [Kernel power-off mode](https://docs.kernel.org/admin-guide/pm/sleep-states.html#disk)
 
+Install `device/usr/lib/systemd/system-sleep/90-tb522fu-hibernate-audio` as an
+executable alongside `/usr/sbin/tb522fu-hibernate-devices`. The post-hibernate
+hook uses the saved peripheral record to bring the audio DSP and its PMIC
+services up while the user slice is still frozen. The existing service cleanup
+then checks audio, restores the radios and re-enables the previous UFS timer.
+The cleanup can retry audio if the earlier step fails.
+[systemd sleep hook ordering](https://www.freedesktop.org/software/systemd/man/latest/systemd-suspend.service.html)
+
 `hibernate-sleep@tb522fu.local` is a separately selectable GNOME48 action and is
 staged disabled. It requires a root-owned acceptance marker and uses logind's
 normal Hibernate authorization/PrepareForSleep/inhibitor protocol. It never
