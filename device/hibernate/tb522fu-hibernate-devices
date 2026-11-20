@@ -19,6 +19,7 @@ AUTOPROBE = SYS / 'bus/pci/drivers_autoprobe'
 WIFI_DRIVER = SYS / 'bus/pci/drivers/ath12k_wifi7_pci'
 BLUETOOTH = SYS / 'bus/serial/devices/serial0-0'
 BT_DRIVER = SYS / 'bus/serial/drivers/hci_uart_qca'
+BLUEZ_MASK = Path('/run/systemd/system/bluetooth.service')
 ADSP = SYS / 'bus/platform/devices/6800000.remoteproc'
 ADSP_SERVICES = SYS / 'bus/rpmsg/devices'
 SOUND = SYS / 'bus/platform/devices/sound'
@@ -158,10 +159,26 @@ def restore_audio(state):
 
 
 def restore_bluetooth(state):
-    if state['bluetooth']:
-        change_driver(BLUETOOTH, BT_DRIVER, 'bind')
+    try:
+        if state['bluetooth']:
+            change_driver(BLUETOOTH, BT_DRIVER, 'bind')
+    finally:
+        if state.get('bluez_mask'):
+            try:
+                mask = BLUEZ_MASK.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                if [mask.st_dev, mask.st_ino] == state['bluez_mask']:
+                    BLUEZ_MASK.unlink()
+            subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=8)
     if state['bluez']:
         subprocess.run(['systemctl', '--no-block', 'start', 'bluetooth.service'], check=True, timeout=8)
+
+
+def bluez_load_state(unit):
+    return subprocess.check_output(
+        ['systemctl', 'show', unit, '-P', 'LoadState'], text=True, timeout=5).strip()
 
 
 def before(boot):
@@ -182,14 +199,30 @@ def before(boot):
                  bluez=subprocess.run(['systemctl', 'is-active', '--quiet', 'bluetooth.service'],
                                       timeout=5).returncode == 0,
                  adsp=dsp == 'running', sound=sound_available(), auto_hibern8=read_auto_hibern8())
-    with tempfile.NamedTemporaryFile(mode='w', dir=STATE.parent, prefix='.tb522fu-hibernate-') as stream:
+    guard_bluez = False
+    if state['bluetooth'] or state['bluez']:
+        load_state = bluez_load_state('bluetooth.service')
+        guard_bluez = load_state == 'loaded'
+        if not guard_bluez and (state['bluez'] or load_state not in ('masked', 'not-found')):
+            raise RuntimeError(f'Unexpected Bluetooth service load state {load_state}')
+    with (tempfile.NamedTemporaryFile(dir=STATE.parent, prefix='.tb522fu-bluez-') as mask,
+          tempfile.NamedTemporaryFile(mode='w', dir=STATE.parent, prefix='.tb522fu-hibernate-') as stream):
+        if guard_bluez:
+            inode = os.fstat(mask.fileno())
+            state['bluez_mask'] = [inode.st_dev, inode.st_ino]
         json.dump(state, stream)
         stream.flush()
         os.link(stream.name, STATE)
+        if guard_bluez:
+            # Prevent activation through D-Bus or udev during the HCI unbind.
+            os.link(mask.name, BLUEZ_MASK)
+            subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=8)
+            if (bluez_load_state('bluetooth.service') != 'masked' or
+                    bluez_load_state('dbus-org.bluez.service') not in ('masked', 'error')):
+                raise RuntimeError('Bluetooth service can still be activated')
+            subprocess.run(['systemctl', 'stop', 'bluetooth.service'], check=True, timeout=8)
     # Keep the link out of automatic Hibern8 until peripheral recovery has finished.
     set_auto_hibern8(0)
-    if state['bluez']:
-        subprocess.run(['systemctl', 'stop', 'bluetooth.service'], check=True, timeout=8)
     if state['bluetooth']:
         change_driver(BLUETOOTH, BT_DRIVER, 'unbind')
     if state['wifi']:

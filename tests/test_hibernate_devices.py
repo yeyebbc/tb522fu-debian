@@ -18,6 +18,8 @@ class HibernateDeviceTests(unittest.TestCase):
         self.directory = Path(temp.name)
         self.state = self.directory / 'state.json'
         self.runtime['STATE'] = self.state
+        self.bluez_mask = self.directory / 'bluetooth.service'
+        self.runtime['BLUEZ_MASK'] = self.bluez_mask
 
     def test_failed_audio_recovery_still_restores_radios_and_preserves_record(self):
         self.state.write_text(json.dumps(dict(boot='boot', wifi=True, bluetooth=True,
@@ -73,6 +75,58 @@ class HibernateDeviceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'different boot'):
             self.runtime['after']('boot')
         self.assertTrue(self.state.is_file())
+
+    def test_bluez_is_masked_until_hci_has_been_bound_again(self):
+        bluetooth = self.directory / 'serial0-0'
+        (bluetooth / 'of_node').mkdir(parents=True)
+        (bluetooth / 'of_node/compatible').write_bytes(b'qcom,wcn7861-bt\0')
+        dsp = self.directory / 'adsp-state'
+        dsp.write_text('offline')
+        calls = []
+
+        def systemctl(args, **kwargs):
+            action = args[-2] if args[-1] == 'bluetooth.service' else args[-1]
+            if action in ('stop', 'start'):
+                self.assertEqual(self.bluez_mask.exists(), action == 'stop')
+            calls.append(action)
+            return Mock(returncode=0)
+
+        def change_driver(device, driver_path, action):
+            self.assertEqual(device, bluetooth)
+            self.assertEqual(driver_path, self.runtime['BT_DRIVER'])
+            self.assertTrue(self.bluez_mask.is_file())
+            inode = self.bluez_mask.stat()
+            self.assertEqual(json.loads(self.state.read_text())['bluez_mask'],
+                             [inode.st_dev, inode.st_ino])
+            calls.append(action)
+
+        with patch.dict(self.runtime, wifi_port=lambda: (None, None), adsp_state=lambda: dsp,
+                        BLUETOOTH=bluetooth,
+                        driver=lambda device: self.runtime['BT_DRIVER'] if device == bluetooth else None,
+                        sound_available=lambda: False, read_auto_hibern8=lambda: 150000,
+                        set_auto_hibern8=Mock(), set_adsp=Mock(), change_driver=change_driver), \
+                patch('subprocess.run', side_effect=systemctl), \
+                patch('subprocess.check_output', side_effect=['loaded', 'masked', 'error']), \
+                patch('builtins.print'):
+            self.runtime['before']('boot')
+            self.runtime['after']('boot')
+        self.assertEqual(calls[1:], ['daemon-reload', 'stop', 'unbind', 'bind', 'daemon-reload', 'start'])
+        self.assertFalse(self.bluez_mask.exists())
+        self.assertFalse(self.state.exists())
+
+    def test_bluetooth_rollback_releases_only_its_own_mask(self):
+        self.bluez_mask.symlink_to('/dev/null')
+        with patch.dict(self.runtime, change_driver=Mock(side_effect=OSError('bind failed'))), \
+                patch('subprocess.run') as systemctl:
+            with self.assertRaisesRegex(OSError, 'bind failed'):
+                self.runtime['restore_bluetooth'](dict(bluetooth=True, bluez=True, bluez_mask=[0, 0]))
+            self.assertTrue(self.bluez_mask.is_symlink())
+            inode = self.bluez_mask.lstat()
+            with self.assertRaisesRegex(OSError, 'bind failed'):
+                self.runtime['restore_bluetooth'](dict(bluetooth=True, bluez=True,
+                                                       bluez_mask=[inode.st_dev, inode.st_ino]))
+            self.assertFalse(self.bluez_mask.is_symlink())
+        self.assertEqual(systemctl.call_count, 2)
 
     def test_post_hook_restores_audio_and_leaves_routine_recovery_armed(self):
         record = dict(boot='boot', adsp=True, sound=True, wifi=False, bluetooth=False,
