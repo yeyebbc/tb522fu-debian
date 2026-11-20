@@ -1298,5 +1298,13 @@
     "sha256": "0b3e58a7cdd38216a234a6d3dc18e32f2d56d5ef7e5faa369b778af01fd54cfc",
     "license": "Original kernel file licenses retained",
     "hardware_tested": false
+  },
+  "0290-q6apm-wait-for-dsp-readiness.patch": {
+    "source": "Lenovo CI900019 hibernation console and Qualcomm APM readiness proposal",
+    "reference": "https://lists.openwall.net/linux-kernel/2026/11/15/167",
+    "sha256": "acaa3669f7980ea8442ef031563c7ee6d2c13d79962c89d03b1d9e7375d4d7f2",
+    "license": "Original GPL-2.0 kernel source license retained",
+    "scope": "Poll audio firmware readiness before binding and limit the cached state to the active service.",
+    "hardware_tested": true
   }
 }

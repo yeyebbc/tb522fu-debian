@@ -171,7 +171,8 @@
     "patches/0286-tb522fu-reprogram-mdss-ubwc-after-hibernation.patch",
     "patches/0287-tb522fu-cold-start-gmu-after-hibernation.patch",
     "patches/0288-msm-stop-submission-on-gpu-start-failure.patch",
-    "patches/0289-tb522fu-restart-ufs-link-across-hibernation.patch"
+    "patches/0289-tb522fu-restart-ufs-link-across-hibernation.patch",
+    "patches/0290-q6apm-wait-for-dsp-readiness.patch"
   ],
-  "patched_tree": "c41411467525981386edb17534f6a80708cb2388"
+  "patched_tree": "2075addbcd51e28d9e23fc0edd5ef564a46277dd"
 }
