@@ -1,0 +1,152 @@
+Subject: [PATCH] drm/msm/adreno: Reinitialize a cold Lenovo GMU after hibernation
+
+The TB522FU driver restores the RSC sleep flag and secure-init state
+from the image. If the GPU has lost its retained firmware, these
+flags describe hardware state that was lost. The first GMU startup
+then requests a wake from an earlier firmware instance and times out.
+
+Recheck firmware retention at the first powered GMU startup after
+restore. For a cold GMU, drop both stale flags and use the ordinary
+cold initialization. Keep the handshake when retention is intact.
+Restrict this to the Lenovo A8xx. Delay scheduler restart until
+runtime PM can service it.
+
+Link: https://lists.openwall.net/linux-kernel/2026/11/03/1596
+
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_device.c b/drivers/gpu/drm/msm/adreno/adreno_device.c
+--- a/drivers/gpu/drm/msm/adreno/adreno_device.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_device.c
+@@ -6,7 +6,7 @@
+  * Copyright (c) 2014,2017 The Linux Foundation. All rights reserved.
+  */
+ 
+-#include "adreno_gpu.h"
++#include "a6xx_gpu.h"
+ 
+ bool hang_debug = false;
+ MODULE_PARM_DESC(hang_debug, "Dump registers when hang is detected (can be slow!)");
+@@ -409,8 +409,38 @@
+ 	return pm_runtime_force_resume(dev);
+ }
+ 
++static int adreno_system_restore(struct device *dev)
++{
++	struct msm_gpu *gpu = dev_to_gpu(dev);
++	struct adreno_gpu *adreno_gpu;
++	struct a6xx_gmu *gmu;
++	int ret;
++
++	if (!gpu)
++		return 0;
++
++	adreno_gpu = to_adreno_gpu(gpu);
++	if (!adreno_is_a8xx(adreno_gpu) ||
++	    !of_machine_is_compatible("lenovo,y900"))
++		return adreno_system_resume(dev);
++
++	gmu = &to_a6xx_gpu(adreno_gpu)->gmu;
++	mutex_lock(&gmu->lock);
++	set_bit(GMU_STATUS_HIBERNATE_RESTORE, &gmu->status);
++	mutex_unlock(&gmu->lock);
++
++	ret = pm_runtime_force_resume(dev);
++	resume_scheduler(gpu);
++	return ret;
++}
++
+ static const struct dev_pm_ops adreno_pm_ops = {
+-	SYSTEM_SLEEP_PM_OPS(adreno_system_suspend, adreno_system_resume)
++	.suspend = pm_sleep_ptr(adreno_system_suspend),
++	.resume = pm_sleep_ptr(adreno_system_resume),
++	.freeze = pm_sleep_ptr(adreno_system_suspend),
++	.thaw = pm_sleep_ptr(adreno_system_resume),
++	.poweroff = pm_sleep_ptr(adreno_system_suspend),
++	.restore = pm_sleep_ptr(adreno_system_restore),
+ 	RUNTIME_PM_OPS(adreno_runtime_suspend, adreno_runtime_resume, NULL)
+ };
+ 
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.h b/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.h
+@@ -132,6 +132,8 @@
+ #define GMU_STATUS_OOB_PERF_SET 2
+ /* To track whether secure world init was done */
+ #define GMU_STATUS_SECURE_INIT	3
++/* Recheck firmware retention on the first startup after image restore. */
++#define GMU_STATUS_HIBERNATE_RESTORE	4
+ 	unsigned long status;
+ };
+ 
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -1311,6 +1311,7 @@
+ 	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
+ 	struct msm_gpu *gpu = &adreno_gpu->base;
+ 	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
++	bool hibernate_restore;
+ 	int status, ret;
+ 
+ 	if (WARN(!gmu->initialized, "The GMU is not set up yet\n"))
+@@ -1330,21 +1331,6 @@
+ 	ret = clk_bulk_prepare_enable(gmu->nr_clocks, gmu->clocks);
+ 	if (ret)
+ 		goto rpm_put;
+-
+-	ret = a6xx_gmu_secure_init(a6xx_gpu);
+-	if (ret)
+-		goto disable_clk;
+-
+-	/* Read the slice info on A8x GPUs */
+-	a8xx_gpu_get_slice_info(gpu);
+-
+-	/* Set the bus quota to a reasonable value for boot */
+-	a6xx_gmu_set_initial_bw(gpu, gmu);
+-
+-	/* Enable the GMU interrupt */
+-	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_CLR, ~0);
+-	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_MASK, ~A6XX_GMU_IRQ_MASK);
+-	enable_irq(gmu->gmu_irq);
+ 
+ 	/* Check to see if we are doing a cold or warm boot */
+ 	if (adreno_is_a7xx(adreno_gpu) || adreno_is_a8xx(adreno_gpu)) {
+@@ -1361,6 +1347,28 @@
+ 		status = GMU_COLD_BOOT;
+ 	}
+ 
++	hibernate_restore = test_and_clear_bit(GMU_STATUS_HIBERNATE_RESTORE, &gmu->status);
++	if (hibernate_restore && status == GMU_COLD_BOOT) {
++		/* A cold GMU has no saved RSC handshake or secure registers. */
++		clear_bit(GMU_STATUS_PDC_SLEEP, &gmu->status);
++		clear_bit(GMU_STATUS_SECURE_INIT, &gmu->status);
++	}
++
++	ret = a6xx_gmu_secure_init(a6xx_gpu);
++	if (ret)
++		goto disable_clk;
++
++	/* Read the slice info on A8x GPUs */
++	a8xx_gpu_get_slice_info(gpu);
++
++	/* Set the bus quota to a reasonable value for boot */
++	a6xx_gmu_set_initial_bw(gpu, gmu);
++
++	/* Enable the GMU interrupt */
++	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_CLR, ~0);
++	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_MASK, ~A6XX_GMU_IRQ_MASK);
++	enable_irq(gmu->gmu_irq);
++
+ 	ret = a6xx_gmu_fw_start(gmu, status);
+ 	if (ret)
+ 		goto disable_irq;
+@@ -1379,6 +1387,10 @@
+ 
+ 	/* Set the GPU to the current freq */
+ 	a6xx_gmu_set_initial_freq(gpu, gmu);
++
++	if (hibernate_restore)
++		dev_info(gmu->dev, "started Lenovo GMU %s after hibernation\n",
++			 status == GMU_COLD_BOOT ? "cold" : "warm");
+ 
+ 	return 0;
+ 

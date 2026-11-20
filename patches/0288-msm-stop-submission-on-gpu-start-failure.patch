@@ -1,0 +1,118 @@
+Subject: [PATCH] drm/msm: Return GPU startup errors to the scheduler
+
+Submitting commands after failed runtime resume or hardware init
+can hold a GPU fence open indefinitely. Propagate the error through
+the scheduler's run_job result. Allocate a hardware sequence number
+only after both startup checks pass so skipped jobs leave no gaps
+in the hardware fence sequence.
+
+diff --git a/drivers/gpu/drm/msm/msm_gpu.c b/drivers/gpu/drm/msm/msm_gpu.c
+--- a/drivers/gpu/drm/msm/msm_gpu.c
++++ b/drivers/gpu/drm/msm/msm_gpu.c
+@@ -790,17 +790,26 @@
+ }
+ 
+ /* add bo's to gpu's ring, and kick gpu: */
+-void msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
+-{
++int msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
++{
++	struct device *dev = &gpu->pdev->dev;
+ 	struct msm_ringbuffer *ring = submit->ring;
+ 	unsigned long flags;
++	int ret;
+ 
+ 	WARN_ON(!mutex_is_locked(&gpu->lock));
+ 
+-	pm_runtime_get_sync(&gpu->pdev->dev);
+-
+-	msm_gpu_hw_init(gpu);
+-
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret)
++		return ret;
++
++	ret = msm_gpu_hw_init(gpu);
++	if (ret) {
++		pm_runtime_put(dev);
++		return ret;
++	}
++
++	msm_fence_init(submit->hw_fence, ring->fctx);
+ 	submit->seqno = submit->hw_fence->seqno;
+ 
+ 	/*
+@@ -825,8 +834,9 @@
+ 	gpu->funcs->submit(gpu, submit);
+ 	submit->ring->cur_ctx_seqno = submit->queue->ctx->seqno;
+ 
+-	pm_runtime_put(&gpu->pdev->dev);
++	pm_runtime_put(dev);
+ 	hangcheck_timer_reset(gpu);
++	return 0;
+ }
+ 
+ /*
+diff --git a/drivers/gpu/drm/msm/msm_gpu.h b/drivers/gpu/drm/msm/msm_gpu.h
+--- a/drivers/gpu/drm/msm/msm_gpu.h
++++ b/drivers/gpu/drm/msm/msm_gpu.h
+@@ -743,7 +743,7 @@
+ int msm_gpu_hw_init(struct msm_gpu *gpu);
+ 
+ void msm_gpu_retire(struct msm_gpu *gpu);
+-void msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit);
++int msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit);
+ 
+ int msm_gpu_init(struct drm_device *drm, struct platform_device *pdev,
+ 		struct msm_gpu *gpu, const struct msm_gpu_funcs *funcs,
+diff --git a/drivers/gpu/drm/msm/msm_ringbuffer.c b/drivers/gpu/drm/msm/msm_ringbuffer.c
+--- a/drivers/gpu/drm/msm/msm_ringbuffer.c
++++ b/drivers/gpu/drm/msm/msm_ringbuffer.c
+@@ -14,13 +14,10 @@
+ static struct dma_fence *msm_job_run(struct drm_sched_job *job)
+ {
+ 	struct msm_gem_submit *submit = to_msm_submit(job);
+-	struct msm_fence_context *fctx = submit->ring->fctx;
+ 	struct msm_gpu *gpu = submit->gpu;
+ 	struct drm_device *dev = gpu->dev;
+ 	unsigned nr_cmds = submit->nr_cmds;
+-	int i;
+-
+-	msm_fence_init(submit->hw_fence, fctx);
++	int i, ret;
+ 
+ 	mutex_lock(&dev->gem_lru_mutex);
+ 
+@@ -40,11 +37,14 @@
+ 	if (submit->queue->ctx->closed)
+ 		submit->nr_cmds = 0;
+ 
+-	msm_gpu_submit(gpu, submit);
++	ret = msm_gpu_submit(gpu, submit);
+ 
+ 	submit->nr_cmds = nr_cmds;
+ 
+ 	mutex_unlock(&gpu->lock);
++
++	if (ret)
++		return ERR_PTR(ret);
+ 
+ 	return dma_fence_get(submit->hw_fence);
+ }
+diff --git a/drivers/gpu/drm/msm/msm_gem_submit.c b/drivers/gpu/drm/msm/msm_gem_submit.c
+--- a/drivers/gpu/drm/msm/msm_gem_submit.c
++++ b/drivers/gpu/drm/msm/msm_gem_submit.c
+@@ -103,11 +103,8 @@
+ 	dma_fence_put(submit->user_fence);
+ 
+ 	/*
+-	 * If the submit is freed before msm_job_run(), then hw_fence is
+-	 * just some pre-allocated memory, not a reference counted fence.
+-	 * Once the job runs and the hw_fence is initialized, it will
+-	 * have a refcount of at least one, since the submit holds a ref
+-	 * to the hw_fence.
++	 * The hardware fence remains preallocated memory until a successful
++	 * msm_gpu_submit() initializes it and the submit holds a reference.
+ 	 */
+ 	if (kref_read(&submit->hw_fence->refcount) == 0) {
+ 		kfree(submit->hw_fence);
