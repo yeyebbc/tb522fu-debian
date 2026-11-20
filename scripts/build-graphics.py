@@ -46,8 +46,9 @@ def main():
     assert not source.exists(), 'Use a fresh source tree to avoid reapplying the patch'
     with tarfile.open(archive) as tar:
         tar.extractall(work, filter='data')
-    patch = ROOT / spec['patch']
-    run(['patch', '--batch', '--fuzz=0', '-p1', '-i', patch], cwd=source)
+    patches = [ROOT / path for path in [spec['patch'], *spec.get('additional_patches', [])]]
+    for patch in patches:
+        run(['patch', '--batch', '--fuzz=0', '-p1', '-i', patch], cwd=source)
     table = (source / 'src/freedreno/common/freedreno_devices.py').read_text()
     assert table.count('chip_id=0xffff44050001') == 1
     prefix = spec['prefix']
@@ -87,10 +88,11 @@ def main():
     run(['tar', '--zstd', '-cf', target / 'graphics-rootfs.tar.zst', '-C', stage, '.'])
     run(['tar', '--zstd', '-cf', target / 'mesa-source.tar.zst', '-C', source, '.'])
     shutil.copy2(args.source_spec, target / 'source.json')
-    shutil.copy2(patch, target / patch.name)
+    for patch in patches:
+        shutil.copy2(patch, target / patch.name)
     shutil.copy2(build / 'meson-info/intro-buildoptions.json', target / 'buildoptions.json')
     shutil.copy2(build / 'meson-logs/meson-log.txt', target / 'meson-log.txt')
-    manifest = dict(recipe_commit=recipe, source=spec, patch_sha256=sha(patch),
+    manifest = dict(recipe_commit=recipe, source=spec, patch_sha256=sha(patches[0]),
                     build_os_release=Path('/etc/os-release').read_text(),
                     meson_options=options, runtime_files=files,
                     hardware_tested=False,

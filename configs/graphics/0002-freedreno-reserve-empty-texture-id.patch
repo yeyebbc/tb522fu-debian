@@ -1,0 +1,23 @@
+Subject: [PATCH] freedreno/a6xx: Reserve zero for empty texture cache slots
+
+Texture cache keys are zero-initialized. A missing sampler or view
+leaves its slot at zero, but the shared ID allocator also returns zero
+for its first live object. Binding or unbinding that object can then
+reuse a descriptor for a different binding. When a sampler view has
+ID zero, this can fail the cached resource sequence number assertion.
+
+Reserve ID zero when initializing the allocator. Keep the resource
+sequence number check and existing descriptor invalidation.
+
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+@@ -944,6 +944,8 @@ fd6_texture_init(struct pipe_context *pctx) disable_thread_safety_analysis
+ 
+    fd6_ctx->tex_cache = _mesa_hash_table_create(NULL, tex_key_hash, tex_key_equals);
+    util_idalloc_init(&fd6_ctx->tex_ids, 256);
++   /* Zero in a texture cache key denotes an unbound sampler or view. */
++   util_idalloc_reserve(&fd6_ctx->tex_ids, 0);
+ }
+ FD_GENX(fd6_texture_init);
+ 
