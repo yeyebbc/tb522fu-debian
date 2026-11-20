@@ -1,0 +1,109 @@
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -1628,16 +1628,48 @@
+ static int dpu_pm_restore(struct device *dev)
+ {
+ 	struct msm_drm_private *priv = msm_drm_get_priv(dev);
++	struct dpu_kms *dpu_kms;
+ 
+ 	/*
+ 	 * The Lenovo firmware may start both DSI timing engines again while
+ 	 * booting the restore kernel. Clear any such output once the saved
+ 	 * DPU is powered, before the DRM complete callback restores display.
+ 	 */
+-	if (of_machine_is_compatible("lenovo,y900") && priv && priv->kms)
+-		to_dpu_kms(priv->kms)->restore_dsi_timing = true;
++	if (of_machine_is_compatible("lenovo,y900") && priv && priv->kms) {
++		dpu_kms = to_dpu_kms(priv->kms);
++		dpu_kms->restore_dsi_timing = true;
++		dpu_kms->restore_ubwc = true;
++	}
+ 
+ 	return pm_runtime_force_resume(dev);
++}
++
++static void dpu_pm_complete(struct device *dev)
++{
++	struct msm_drm_private *priv = msm_drm_get_priv(dev);
++	struct dpu_kms *dpu_kms = priv && priv->kms ? to_dpu_kms(priv->kms) : NULL;
++	int ret;
++
++	if (!dpu_kms || !dpu_kms->restore_ubwc) {
++		msm_kms_pm_complete(dev);
++		return;
++	}
++
++	/*
++	 * MDSS can retain reset defaults after the first restore callback.
++	 * Replay its compression setup with the DPU powered, after device
++	 * restore and before KMS recommits the saved framebuffers.
++	 */
++	dpu_kms->restore_ubwc = false;
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret < 0)
++		dev_err(dev, "failed to power DPU for hibernation UBWC setup: %d\n", ret);
++	else
++		msm_mdss_restore_ubwc(dev->parent);
++
++	msm_kms_pm_complete(dev);
++	if (!ret)
++		pm_runtime_put(dev);
+ }
+ 
+ static const struct dev_pm_ops dpu_pm_ops = {
+@@ -1649,7 +1681,7 @@
+ 	.poweroff = pm_sleep_ptr(pm_runtime_force_suspend),
+ 	.restore = pm_sleep_ptr(dpu_pm_restore),
+ 	.prepare = msm_kms_pm_prepare,
+-	.complete = msm_kms_pm_complete,
++	.complete = dpu_pm_complete,
+ };
+ 
+ static const struct of_device_id dpu_dt_match[] = {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h
+@@ -92,6 +92,7 @@
+ 	struct platform_device *pdev;
+ 	bool rpm_enabled;
+ 	bool restore_dsi_timing;
++	bool restore_ubwc;
+ 
+ 	struct clk_bulk_data *clocks;
+ 	size_t num_clocks;
+diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -418,6 +418,7 @@
+ #ifdef CONFIG_DRM_MSM_MDSS
+ void msm_mdss_register(void);
+ void msm_mdss_unregister(void);
++void msm_mdss_restore_ubwc(struct device *dev);
+ #else
+ static inline void msm_mdss_register(void) {}
+ static inline void msm_mdss_unregister(void) {}
+diff --git a/drivers/gpu/drm/msm/msm_mdss.c b/drivers/gpu/drm/msm/msm_mdss.c
+--- a/drivers/gpu/drm/msm/msm_mdss.c
++++ b/drivers/gpu/drm/msm/msm_mdss.c
+@@ -223,6 +223,20 @@
+ 	writel_relaxed(qcom_ubwc_version_tag(data),
+ 		       msm_mdss->mmio + REG_MDSS_UBWC_CTRL_2);
+ 	writel_relaxed(prediction_mode, msm_mdss->mmio + REG_MDSS_UBWC_PREDICTION_MODE);
++}
++
++void msm_mdss_restore_ubwc(struct device *dev)
++{
++	struct msm_mdss *mdss = dev_get_drvdata(dev);
++
++	if (!mdss || !of_device_is_compatible(dev->of_node, "qcom,sm8750-mdss"))
++		return;
++
++	msm_mdss_6x_setup_ubwc(mdss);
++	dev_info(dev, "restored hibernation UBWC: static=%#x ctrl2=%#x prediction=%#x\n",
++		 readl_relaxed(mdss->mmio + REG_MDSS_UBWC_STATIC),
++		 readl_relaxed(mdss->mmio + REG_MDSS_UBWC_CTRL_2),
++		 readl_relaxed(mdss->mmio + REG_MDSS_UBWC_PREDICTION_MODE));
+ }
+ 
+ #define MDSS_HW_VER(major, minor, step)	\

@@ -167,7 +167,8 @@
     "patches/0282-tb522fu-limit-peach-dma-and-log-bhi.patch",
     "patches/0283-tb522fu-restore-adreno-pll-after-hibernation.patch",
     "patches/0284-tb522fu-resequence-keyboard-power-after-hibernation.patch",
-    "patches/0285-tb522fu-restore-dock-uart-clock-divider.patch"
+    "patches/0285-tb522fu-restore-dock-uart-clock-divider.patch",
+    "patches/0286-tb522fu-reprogram-mdss-ubwc-after-hibernation.patch"
   ],
-  "patched_tree": "8f6bbfbd6fc32a19f118418532eb1dc118bc2d43"
+  "patched_tree": "ad3a21cf88a02fbf88612ff665d7c97314cfaaec"
 }
