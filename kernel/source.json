@@ -170,7 +170,8 @@
     "patches/0285-tb522fu-restore-dock-uart-clock-divider.patch",
     "patches/0286-tb522fu-reprogram-mdss-ubwc-after-hibernation.patch",
     "patches/0287-tb522fu-cold-start-gmu-after-hibernation.patch",
-    "patches/0288-msm-stop-submission-on-gpu-start-failure.patch"
+    "patches/0288-msm-stop-submission-on-gpu-start-failure.patch",
+    "patches/0289-tb522fu-restart-ufs-link-across-hibernation.patch"
   ],
-  "patched_tree": "db1196962557122a9f3072172d40dfdd84847c85"
+  "patched_tree": "c41411467525981386edb17534f6a80708cb2388"
 }

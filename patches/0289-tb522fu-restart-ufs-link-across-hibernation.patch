@@ -1,0 +1,34 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] scsi: ufs: Restart the Lenovo TB522FU link across hibernation
+
+With legacy transfer queues and automatic Hibern8 disabled, the saved
+kernel still reports a UniPro PHY line reset and an explicit Hibern8 exit
+timeout after the loading kernel has initialized the controller.
+
+Select the existing link-off system sleep policy for the Lenovo SDB
+configuration. Both the snapshot and loading kernel will freeze the link
+off and the saved kernel will use the normal full restart path on resume.
+Keep the runtime PM policy and transfer queue mode.
+
+Signed-off-by: Codex <codex@localhost>
+---
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -11269,13 +11269,13 @@
+ 	if (err)
+ 		goto out_disable;
+ 
+-	/* Test retained Hibern8 using only the legacy DMA lists. */
++	/* Reinitialize the link after firmware boot while retaining SDB. */
+ 	if (hba->mcq_sup && hba->lsdb_sup &&
+ 	    of_machine_is_compatible("lenovo,y900") &&
+ 	    of_device_is_compatible(hba->dev->of_node, "qcom,sm8750-ufshc")) {
+ 		hba->mcq_sup = false;
+-		hba->spm_lvl = UFS_PM_LVL_3;
+-		dev_info(hba->dev, "hibernation test: using SDB at system PM level 3\n");
++		hba->spm_lvl = UFS_PM_LVL_5;
++		dev_info(hba->dev, "using SDB with link-off system sleep\n");
+ 	}
+ 
+ 	/* Get UFS version supported by the controller */
