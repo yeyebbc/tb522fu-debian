@@ -27,6 +27,9 @@ SOUND_DRIVER = SYS / 'bus/platform/drivers/snd-sc8280xp'
 SWR_DRIVER = SYS / 'bus/platform/drivers/qcom-soundwire'
 Q6PRM = SYS / 'bus/aprbus/devices/gprsvc:service:2:2/driver'
 ALSA_CARDS = Path('/proc/asound/cards')
+UFS = SYS / 'bus/platform/devices/1d84000.ufs'
+UFS_DRIVER = SYS / 'bus/platform/drivers/ufshcd-qcom'
+AUTO_HIBERN8 = UFS / 'auto_hibern8'
 
 
 def read(path):
@@ -46,6 +49,22 @@ def write(path, value):
 def driver(device):
     link = device / 'driver'
     return link.resolve(strict=True) if link.is_symlink() else None
+
+
+def read_auto_hibern8():
+    if driver(UFS) != UFS_DRIVER:
+        raise RuntimeError('Unexpected UFS controller')
+    timer = read(AUTO_HIBERN8)
+    if not timer.isascii() or not timer.isdecimal():
+        raise RuntimeError('Invalid UFS automatic Hibern8 timer')
+    return int(timer)
+
+
+def set_auto_hibern8(timer):
+    if read_auto_hibern8() != timer:
+        write(AUTO_HIBERN8, str(timer))
+        if read_auto_hibern8() != timer:
+            raise RuntimeError('UFS automatic Hibern8 timer did not change')
 
 
 def change_driver(device, expected, action):
@@ -162,11 +181,13 @@ def before(boot):
     state = dict(boot=boot, wifi=wlan_driver == WIFI_DRIVER, bluetooth=bt_driver == BT_DRIVER,
                  bluez=subprocess.run(['systemctl', 'is-active', '--quiet', 'bluetooth.service'],
                                       timeout=5).returncode == 0,
-                 adsp=dsp == 'running', sound=sound_available())
+                 adsp=dsp == 'running', sound=sound_available(), auto_hibern8=read_auto_hibern8())
     with tempfile.NamedTemporaryFile(mode='w', dir=STATE.parent, prefix='.tb522fu-hibernate-') as stream:
         json.dump(state, stream)
         stream.flush()
         os.link(stream.name, STATE)
+    # Keep the link out of automatic Hibern8 until peripheral recovery has finished.
+    set_auto_hibern8(0)
     if state['bluez']:
         subprocess.run(['systemctl', 'stop', 'bluetooth.service'], check=True, timeout=8)
     if state['bluetooth']:
@@ -187,9 +208,12 @@ def after(boot):
     if state['boot'] != boot:
         raise RuntimeError('Peripheral recovery record belongs to a different boot')
     errors = []
-    for label, operation in (('audio', lambda: restore_audio(state) if state['adsp'] else None),
-                             ('Wi-Fi', restore_wifi if state['wifi'] else lambda: None),
-                             ('Bluetooth', lambda: restore_bluetooth(state))):
+    for label, operation in (
+        ('audio', lambda: restore_audio(state) if state['adsp'] else None),
+        ('Wi-Fi', restore_wifi if state['wifi'] else lambda: None),
+        ('Bluetooth', lambda: restore_bluetooth(state)),
+        ('UFS timer', lambda: set_auto_hibern8(state['auto_hibern8']) if 'auto_hibern8' in state else None),
+    ):
         try:
             operation()
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
