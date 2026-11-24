@@ -35,3 +35,16 @@ The PSCI parameter and Linux idle counters establish the requested state. Qualco
 Use the PMIC RTC for the first bounded battery test. Record the boot ID, the PMIC interrupt that woke the tablet, CPUSS and AOP counter deltas, and elapsed time from the difference between the boottime and monotonic clocks. A same-boot return with fresh physical frames and responsive inputs establishes more than a returning USB connection or an unchanged lock screen.
 
 Compare C4, CL5 and SS3 selections with the same kernel, drivers and wake source where possible. An effective CPU wakeup latency limit of 500 µs admits C4 and excludes CL5 and SS3. A 5,000 µs limit also admits CL5. Hardware counters should confirm each selected depth. After the RTC path passes, exercise the Power key and dock separately, then repeat full desktop cycles and measure battery drain.
+
+### CI116 battery results
+
+The installed Debian 13 kernel was tested at the GNOME login screen using a PMIC RTC wake alarm and USB power disconnected. [CI116 build](https://github.com/yeyebbc/tb522fu-debian/actions/runs/45378631227)
+
+| CPU wakeup latency limit | Result |
+| --- | --- |
+| 5,000 µs | Same-boot RTC wake after 20.36 seconds of estimated sleep. The login screen returned and responded to touch and Space before USB was reconnected. Linux recorded 29 and 1 CL5 selections for the two clusters, and zero SS3 selections. |
+| Unrestricted | Both traces ended at the `s2idle` request and the next connection found a new boot. The first trial included a Power press. In the repeat, the tablet restarted on battery before USB reconnection, with the buttons and touchscreen untouched. |
+
+Linux counts the genpd selection before the firmware idle call. The passing test establishes a working limited `s2idle` cycle. Physical CL5 residency and battery savings remain unmeasured. APSS, CX, DDR and AOSS firmware counters stayed unchanged during that cycle.
+
+After the unrestricted repeat, the PMIC event log ended with a PS_HOLD hard reset and an RTC power-on event. The FIFO has no timestamps and this test had no pre-test FIFO snapshot, so the reset trigger remains unresolved. The regular systemd suspend and hibernate targets remained masked after the test.
