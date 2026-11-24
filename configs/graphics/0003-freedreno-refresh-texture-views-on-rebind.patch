@@ -1,0 +1,131 @@
+Subject: [PATCH] freedreno/a6xx: Refresh texture views before cache lookup
+
+A resource can change generation before rebind invalidation searches
+the texture cache. Entries stamped with the preceding generation can
+therefore survive and still refer to the earlier backing storage.
+
+Check bound views against the current resource generation before looking
+up texture state. Reuse the existing descriptor update to refresh the
+address or layout and evict any cache entries tied to the old view.
+Consume and clear pending invalidations under the screen lock so another
+context cannot lose an invalidation during texture state lookup.
+
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+index 48a1df0..ee38ae5 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+@@ -443,7 +443,7 @@ fd6_sampler_view_invalidate(struct fd_context *ctx,
+ {
+    struct fd6_context *fd6_ctx = fd6_context(ctx);
+ 
+-   fd_screen_lock(ctx->screen);
++   fd_screen_assert_locked(ctx->screen);
+ 
+    hash_table_foreach (fd6_ctx->tex_cache, entry) {
+       struct fd6_texture_state *state = (struct fd6_texture_state *)entry->data;
+@@ -455,8 +455,6 @@ fd6_sampler_view_invalidate(struct fd_context *ctx,
+          }
+       }
+    }
+-
+-   fd_screen_unlock(ctx->screen);
+ }
+ 
+ template <chip CHIP>
+@@ -470,6 +468,7 @@ fd6_sampler_view_update(struct fd_context *ctx,
+    struct fd_resource *rsc = fd_resource(prsc);
+    enum pipe_format format = cso->format;
+ 
++   fd_screen_assert_locked(ctx->screen);
+    fd6_assert_valid_format(rsc, cso->format);
+ 
+    /* If texture has not had a layout change, then no update needed: */
+@@ -588,7 +587,9 @@ fd6_set_sampler_views(struct pipe_context *pctx, mesa_shader_stage shader,
+       struct fd_resource *rsc = fd_resource(so->base.texture);
+ 
+       fd6_validate_format(ctx, rsc, so->base.format);
++      fd_screen_lock(ctx->screen);
+       fd6_sampler_view_update<CHIP>(ctx, so);
++      fd_screen_unlock(ctx->screen);
+    }
+ }
+ 
+@@ -602,7 +603,9 @@ fd6_sampler_view_destroy(struct pipe_context *pctx,
+    struct fd_context *ctx = fd_context(pctx);
+    struct fd6_pipe_sampler_view *view = fd6_pipe_sampler_view(_view);
+ 
++   fd_screen_lock(ctx->screen);
+    fd6_sampler_view_invalidate(ctx, view);
++   fd_screen_unlock(ctx->screen);
+ 
+    pipe_resource_reference(&view->base.texture, NULL);
+ 
+@@ -768,14 +771,13 @@ build_texture_state(struct fd_context *ctx, mesa_shader_stage type,
+  * state.  And furthermore, this avoids cross-ctx (thread) sharing
+  * of fd_ringbuffer's, avoiding their need for atomic refcnts.
+  */
+-template <chip CHIP>
+ static void
+ handle_invalidates(struct fd_context *ctx)
+    assert_dt
+ {
+    struct fd6_context *fd6_ctx = fd6_context(ctx);
+ 
+-   fd_screen_lock(ctx->screen);
++   fd_screen_assert_locked(ctx->screen);
+ 
+    hash_table_foreach (fd6_ctx->tex_cache, entry) {
+       struct fd6_texture_state *state = (struct fd6_texture_state *)entry->data;
+@@ -784,22 +786,6 @@ handle_invalidates(struct fd_context *ctx)
+          remove_tex_entry(fd6_ctx, entry);
+    }
+ 
+-   fd_screen_unlock(ctx->screen);
+-
+-   for (unsigned type = 0; type < ARRAY_SIZE(ctx->tex); type++) {
+-      struct fd_texture_stateobj *tex = &ctx->tex[type];
+-
+-      for (unsigned i = 0; i < tex->num_textures; i++) {
+-         struct fd6_pipe_sampler_view *so =
+-               fd6_pipe_sampler_view(tex->textures[i]);
+-
+-         if (!so)
+-            continue;
+-
+-         fd6_sampler_view_update<CHIP>(ctx, so);
+-      }
+-   }
+-
+    fd6_ctx->tex_cache_needs_invalidate = false;
+ }
+ 
+@@ -812,8 +798,9 @@ fd6_texture_state(struct fd_context *ctx, mesa_shader_stage type)
+    struct fd6_texture_state *state = NULL;
+    struct fd6_texture_key key;
+ 
++   fd_screen_lock(ctx->screen);
+    if (unlikely(fd6_ctx->tex_cache_needs_invalidate))
+-      handle_invalidates<CHIP>(ctx);
++      handle_invalidates(ctx);
+ 
+    memset(&key, 0, sizeof(key));
+ 
+@@ -824,6 +811,10 @@ fd6_texture_state(struct fd_context *ctx, mesa_shader_stage type)
+       struct fd6_pipe_sampler_view *view =
+          fd6_pipe_sampler_view(tex->textures[i]);
+ 
++      /* A rebind can replace storage before it searches the cache for the
++       * resource generation. Refresh the view before looking up its state.
++       */
++      fd6_sampler_view_update<CHIP>(ctx, view);
+       key.view_seqno[i] = view->seqno;
+    }
+ 
+@@ -840,7 +831,6 @@ fd6_texture_state(struct fd_context *ctx, mesa_shader_stage type)
+    key.type = type;
+ 
+    uint32_t hash = tex_key_hash(&key);
+-   fd_screen_lock(ctx->screen);
+ 
+    struct hash_entry *entry =
+       _mesa_hash_table_search_pre_hashed(fd6_ctx->tex_cache, hash, &key);
