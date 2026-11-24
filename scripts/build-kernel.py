@@ -119,14 +119,14 @@ def main():
     parser.add_argument('--reuse-work-from', type=Path,
                         help='Reuse the Kbuild directory of a verified private installed build')
     parser.add_argument('--wcn-resume-probe', action='store_true',
-                        help='Run the early WCN7861 probe in a private installed build')
+                        help='Enable early WCN7861 probing in the installed initramfs')
     parser.add_argument('--profile', choices=['ram', 'disk-test', 'installed'], default='ram')
     parser.add_argument('--root-environment', choices=['debian', 'ubuntu-test', 'fedora45-test', 'maintenance'], default='debian')
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
     args = parser.parse_args()
     assert args.root_environment == 'debian' or args.profile == 'disk-test', \
         'Trial directory selection is limited to the bounded test profile'
-    assert not args.wcn_resume_probe or (args.profile == 'installed' and args.reuse_work_from)
+    assert not args.wcn_resume_probe or args.profile == 'installed'
     disk = args.profile != 'ram'
     # Actions containers can mount the checkout with a different owner. Trust
     # only this explicitly selected recipe checkout, and validate before build.
@@ -378,6 +378,20 @@ def main():
                     'CONFIG_QRTR_SMD=m', 'CONFIG_QCOM_PD_MAPPER=m', 'CONFIG_BATTERY_QCOM_BATTMGR=m',
                     'CONFIG_DETECT_HUNG_TASK=y', 'CONFIG_SOFTLOCKUP_DETECTOR=y',
                     'CONFIG_USB_CONFIGFS_NCM=y', 'CONFIG_USB_CONFIGFS_ACM=y',
+                    'CONFIG_IP_ADVANCED_ROUTER=y', 'CONFIG_IP_MULTIPLE_TABLES=y',
+                    'CONFIG_IPV6_MULTIPLE_TABLES=y', 'CONFIG_NF_CONNTRACK=y',
+                    'CONFIG_NF_CONNTRACK_MARK=y',
+                    'CONFIG_NF_CT_NETLINK=y',
+                    'CONFIG_NF_NAT=y',
+                    'CONFIG_NF_TABLES=y',
+                    'CONFIG_NF_TABLES_INET=y',
+                    'CONFIG_NF_TABLES_IPV4=y',
+                    'CONFIG_NF_TABLES_IPV6=y',
+                    'CONFIG_NFT_CT=y',
+                    'CONFIG_NFT_NAT=y',
+                    'CONFIG_NFT_REDIR=y', 'CONFIG_NFT_REJECT=y', 'CONFIG_NFT_REJECT_INET=y',
+                    'CONFIG_NFT_MASQ=y',
+                    'CONFIG_TUN=y',
                     'CONFIG_PHY_QCOM_M31_EUSB=y', 'CONFIG_PHY_QCOM_EUSB2_REPEATER=y',
                     'CONFIG_SM_TCSRCC_8750=y', 'CONFIG_SM_GCC_8750=y',
                     'CONFIG_QCOM_CLK_RPMH=y', 'CONFIG_QCOM_RPMHPD=y',

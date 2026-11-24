@@ -103,7 +103,12 @@ jobs:
       - name: Build the pinned kernel and initramfs
         env:
           ROOT_ENVIRONMENT: ${{ matrix.profile == 'disk-test' && inputs.trial_root || 'debian' }}
-        run: python3 scripts/build-kernel.py --profile '${{ matrix.profile }}' --root-environment "$ROOT_ENVIRONMENT"
+        run: |
+          set -- --profile '${{ matrix.profile }}' --root-environment "$ROOT_ENVIRONMENT"
+          if [ '${{ matrix.profile }}' = installed ]; then
+            set -- "$@" --wcn-resume-probe
+          fi
+          python3 scripts/build-kernel.py "$@"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kernel-${{ matrix.profile }}
