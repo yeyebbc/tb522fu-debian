@@ -264,7 +264,7 @@
     "local_commit": "6a06f2e614b201e20969d5e505c841dd7d951269",
     "adaptation": "Original patch and attribution retained; context refreshed for pinned base.",
     "source": "https://lore.kernel.org/all/20261011074433.9187-1-franzelfranzel@gmail.com/",
-    "status": "Pending upstream patch by Fran\u00e7ois Roux; not claimed merged"
+    "status": "Pending upstream patch by François Roux; not claimed merged"
   },
   "0150-q6apm-capture-trigger-lifecycle.patch": {
     "sha256": "94b4ca28bfe229b56f821c0c632bd1cd06d4063a95c42accd8e95ea120705bf1",
@@ -1306,5 +1306,77 @@
     "license": "Original GPL-2.0 kernel source license retained",
     "scope": "Poll audio firmware readiness before binding and limit the cached state to the active service.",
     "hardware_tested": true
+  },
+  "0292-asoc-lpass-rx-macro-manage-clocks-in-runtime-pm.patch": {
+    "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git",
+    "commit": "80ba2cdbe0846835ba7b73efd4c8ab89078c1195",
+    "reference": "https://git.kernel.org/broonie/sound/c/80ba2cdbe0846835ba7b73efd4c8ab89078c1195",
+    "sha256": "2af526aad3624d90ffecfb25546c718188dd9712ed03cba50b052015752d93e8",
+    "license": "Original kernel source file licenses and attribution retained",
+    "hardware_tested": false
+  },
+  "0293-asoc-lpass-tx-macro-manage-clocks-in-runtime-pm.patch": {
+    "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git",
+    "commit": "8af1ecd5b81c4c6958d02b1adad4b4e195be5767",
+    "reference": "https://git.kernel.org/broonie/sound/c/8af1ecd5b81c4c6958d02b1adad4b4e195be5767",
+    "sha256": "b7dc966ae9695226d54c1af87ffac7b3c7746dfa9a79fdd2e9834cc99b208404",
+    "license": "Original kernel source file licenses and attribution retained",
+    "hardware_tested": false
+  },
+  "0294-asoc-lpass-va-macro-manage-clocks-in-runtime-pm.patch": {
+    "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git",
+    "commit": "7b982a5e39b19126f9d424f04628005b3720d69b",
+    "reference": "https://git.kernel.org/broonie/sound/c/7b982a5e39b19126f9d424f04628005b3720d69b",
+    "sha256": "7da5d9fc02829806573b3bfe26cc12fe85668efbb300575cb7f2394ea3b3d45f",
+    "license": "Original kernel source file licenses and attribution retained",
+    "hardware_tested": false
+  },
+  "0295-asoc-lpass-wsa-macro-manage-clocks-in-runtime-pm.patch": {
+    "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git",
+    "commit": "0feec3d75d412c7495e3e4f5d12f9d2fb497f42a",
+    "reference": "https://git.kernel.org/broonie/sound/c/0feec3d75d412c7495e3e4f5d12f9d2fb497f42a",
+    "sha256": "7e8a02b3753fba24aebaa538c4d96ac70bc4f31bdda2c3c588ff4d6c19658e2c",
+    "license": "Original kernel source file licenses and attribution retained",
+    "hardware_tested": false
+  },
+  "0296-asoc-lpass-macros-drop-unused-pm-clock-selection.patch": {
+    "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/broonie/sound.git",
+    "commit": "acff34eebdc26f815717a384fa2d8287f44a10bd",
+    "reference": "https://git.kernel.org/broonie/sound/c/acff34eebdc26f815717a384fa2d8287f44a10bd",
+    "sha256": "fc4bfdae70d5d19342ea49e8d6dde30d8c1a7c239f3b91eb576a4c6106d49b24",
+    "license": "Original kernel source file licenses and attribution retained",
+    "hardware_tested": false
+  },
+  "0297-pinctrl-qcom-lpass-lpi-share-pm-ops.patch": {
+    "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/brgl/linux.git",
+    "commit": "d4a6257af491f8a087d34bd5d3f4cd384d4fe266",
+    "reference": "https://git.kernel.org/brgl/c/d4a6257af491f8a087d34bd5d3f4cd384d4fe266",
+    "scope": "Omit only the Hawi pinctrl hunk because its driver is absent from the pinned tree.",
+    "sha256": "f3a70ef615d3976d8f6e6c2e9799fef6e2d6a670e5a79488af15e9fc008f8e4f",
+    "license": "Original kernel source file licenses and attribution retained",
+    "hardware_tested": false
+  },
+  "0298-pinctrl-qcom-lpass-lpi-force-runtime-suspend.patch": {
+    "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/brgl/linux.git",
+    "commit": "55d571be69fa9b1ecf8b417fdf768c4eb8b28d23",
+    "reference": "https://git.kernel.org/brgl/c/55d571be69fa9b1ecf8b417fdf768c4eb8b28d23",
+    "sha256": "9852964c3639c47c287934feebb64bd5df71754939cdda87dbc4b8f2e65f30fb",
+    "license": "Original kernel source file licenses and attribution retained",
+    "hardware_tested": false
+  },
+  "0299-soundwire-qcom-force-runtime-suspend.patch": {
+    "source": "Original Qualcomm Linux SoundWire submission",
+    "reference": "https://lore.kernel.org/linux-sound/20261112-qcom-swr-system-sleep-v1-1-a61a83f6475d@oss.qualcomm.com/",
+    "sha256": "cda38c0adc23663340b94f29c25c220de547d68b551f9e4c43fc928301d9c2a4",
+    "license": "Original kernel source file licenses and attribution retained",
+    "hardware_tested": false
+  },
+  "0291-tb522fu-restore-stock-ss3.patch": {
+    "source": "Restore the inherited SM8750 SS3 configuration observed in the Lenovo TB522FU stock device tree",
+    "sha256": "212a7ab0a9d6800eb154fb15d345f3f8cf727f201d01e1ba48b6183baa27e85c",
+    "scope": "Undo the board-local deletion in 0220 and preserve the stock PSCI domain hierarchy",
+    "license": "Existing board source license retained",
+    "hardware_tested": false,
+    "promotion_allowed": false
   }
 }

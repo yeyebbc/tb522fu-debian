@@ -172,7 +172,16 @@
     "patches/0287-tb522fu-cold-start-gmu-after-hibernation.patch",
     "patches/0288-msm-stop-submission-on-gpu-start-failure.patch",
     "patches/0289-tb522fu-restart-ufs-link-across-hibernation.patch",
-    "patches/0290-q6apm-wait-for-dsp-readiness.patch"
+    "patches/0290-q6apm-wait-for-dsp-readiness.patch",
+    "patches/0291-tb522fu-restore-stock-ss3.patch",
+    "patches/0292-asoc-lpass-rx-macro-manage-clocks-in-runtime-pm.patch",
+    "patches/0293-asoc-lpass-tx-macro-manage-clocks-in-runtime-pm.patch",
+    "patches/0294-asoc-lpass-va-macro-manage-clocks-in-runtime-pm.patch",
+    "patches/0295-asoc-lpass-wsa-macro-manage-clocks-in-runtime-pm.patch",
+    "patches/0296-asoc-lpass-macros-drop-unused-pm-clock-selection.patch",
+    "patches/0297-pinctrl-qcom-lpass-lpi-share-pm-ops.patch",
+    "patches/0298-pinctrl-qcom-lpass-lpi-force-runtime-suspend.patch",
+    "patches/0299-soundwire-qcom-force-runtime-suspend.patch"
   ],
-  "patched_tree": "2075addbcd51e28d9e23fc0edd5ef564a46277dd"
+  "patched_tree": "a7db43eb986171cdf6504a7c64072e7d57793dab"
 }

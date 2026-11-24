@@ -1,0 +1,25 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] arm64: dts: qcom: tb522fu: restore the stock system idle state
+
+Restore the inherited SM8750 system power domain's SS3 idle state after
+the isolation experiment. The stock DT describes the same state and
+latencies. The CPU wakeup QoS request can limit an individual suspend
+cycle to cluster idle while keeping the complete PSCI topology.
+
+Signed-off-by: Codex <codex@localhost>
+---
+ arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts | 5 -----
+ 1 file changed, 5 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+--- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
++++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+@@ -1086,8 +1086,3 @@ bluetooth {
+ };
+ 
+ #include "sm8750-lenovo-y900-camera.dtsi"
+-
+-/* Diagnostic only: retain CPU/cluster idle, omit the system SS3 request. */
+-&system_pd {
+-	/delete-property/ domain-idle-states;
+-};

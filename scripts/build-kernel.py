@@ -307,11 +307,10 @@ def main():
     run([source / 'scripts/config', '--file', out / '.config', '--set-str', 'LOCALVERSION',
          '-tb522fu'])
     make.append('LOCALVERSION=-' + args.profile + '-ci' + number)
-    # Expose a temporary userspace wakeup-latency request for the bounded
-    # CPU-versus-shared-domain comparison. Installed/RAM policy is unchanged.
+    # Allow a file-descriptor-scoped latency request for suspend comparisons
+    # on both disk profiles. The configured sleep policy is independent.
     run([source / 'scripts/config', '--file', out / '.config',
-         '--enable' if args.profile == 'disk-test' else '--disable',
-         'PM_QOS_CPU_SYSTEM_WAKEUP'])
+         '--enable' if disk else '--disable', 'PM_QOS_CPU_SYSTEM_WAKEUP'])
     # Buffer-only tracing for the intermittent display wake investigation.
     # Keep this instrumentation out of installed/RAM profiles. No tracer or
     # event is selected at boot; a bounded private probe owns activation.
@@ -441,9 +440,9 @@ def main():
     assert ('loglevel=7' in cmdline.split()) == (args.profile != 'installed')
     assert 'clk_ignore_unused' in cmdline.split(), 'Retain the verified boot clock policy'
     assert 'pd_ignore_unused' in cmdline.split(), 'Keep the power-domain policy unchanged'
-    qos_setting = ('CONFIG_PM_QOS_CPU_SYSTEM_WAKEUP=y' if args.profile == 'disk-test'
+    qos_setting = ('CONFIG_PM_QOS_CPU_SYSTEM_WAKEUP=y' if disk
                    else '# CONFIG_PM_QOS_CPU_SYSTEM_WAKEUP is not set')
-    assert qos_setting in config, 'Wakeup QoS must be limited to the diagnostic profile'
+    assert qos_setting in config, 'Wakeup QoS configuration differs from the disk profile policy'
     if args.profile == 'disk-test':
         for setting in ('CONFIG_FTRACE=y', 'CONFIG_FUNCTION_TRACER=y',
                         'CONFIG_FUNCTION_GRAPH_TRACER=y', 'CONFIG_DYNAMIC_FTRACE=y',
@@ -470,8 +469,7 @@ def main():
         assert 'CONFIG_EXT4_FS=y' in config
     run(make + [spec['board_dtb']])
     dtb = out / 'arch/arm64/boot/dts' / spec['board_dtb']
-    check_idle_comparison(dtb,
-        system_ss3='patches/0220-tb522fu-ss3-isolation-diagnostic.patch' not in spec['applied_patches'])
+    check_idle_comparison(dtb, system_ss3=True)
     check_gcc_cx_dependency(dtb,
         expected='patches/0224-sm8750-gcc-cx-domain.patch' in spec['applied_patches'])
     bt_uart = '/soc@0/geniqup@8c0000/serial@898000'
