@@ -9,6 +9,10 @@ mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /run
 mount -t debugfs debugfs /sys/kernel/debug
 profile=$(cat /etc/boot-profile)
+# Keep routine initramfs diagnostics available in the kernel log during the splash.
+case "$profile: $(cat /proc/cmdline) " in
+    installed:*" quiet "*) exec >/dev/kmsg 2>&1 ;;
+esac
 fail() {
     echo "TB522FU_DISK_FAIL: $*" >/dev/console
     echo "TB522FU_DISK_FAIL: $*" >/dev/kmsg

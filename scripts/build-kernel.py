@@ -22,6 +22,10 @@ from gmu_checks import check_gmu_lifecycle
 from linear_checks import check_linear_scanout
 
 ROOT = Path(__file__).resolve().parents[1]
+INSTALLED_SPLASH_ARGS = (
+    'quiet', 'loglevel=3', 'splash', 'logo.nologo',
+    'plymouth.ignore-serial-consoles', 'systemd.show_status=false',
+)
 
 
 def run(args, **kwargs):
@@ -331,6 +335,7 @@ def main():
         else:
             cmdline = cmdline.replace(' qcom_scm.probe_edl_return=1', '')
             cmdline = cmdline.replace(' qcom_scm.probe_seconds=600', '')
+            cmdline = cmdline.replace(' loglevel=7', ' ' + ' '.join(INSTALLED_SPLASH_ARGS), 1)
             # Keep the first restore errors through repeated device recovery.
             cmdline += ' log_buf_len=4M'
         # CI24 verified Wi-Fi initialization and real 5 GHz traffic. Both disk
@@ -431,6 +436,9 @@ def main():
         ['console=ttyGS1', 'console=tty0'] if disk else ['console=tty0'])
     assert ('msm.dpu_linear_scanout=1' in cmdline.split()) == (args.profile == 'disk-test')
     assert ('log_buf_len=4M' in cmdline.split()) == (args.profile == 'installed')
+    assert set(INSTALLED_SPLASH_ARGS).intersection(cmdline.split()) == (
+        set(INSTALLED_SPLASH_ARGS) if args.profile == 'installed' else set())
+    assert ('loglevel=7' in cmdline.split()) == (args.profile != 'installed')
     assert 'clk_ignore_unused' in cmdline.split(), 'Retain the verified boot clock policy'
     assert 'pd_ignore_unused' in cmdline.split(), 'Keep the power-domain policy unchanged'
     qos_setting = ('CONFIG_PM_QOS_CPU_SYSTEM_WAKEUP=y' if args.profile == 'disk-test'
