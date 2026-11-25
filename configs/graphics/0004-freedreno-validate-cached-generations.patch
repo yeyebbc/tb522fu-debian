@@ -1,0 +1,143 @@
+Subject: [PATCH] freedreno: synchronize texture IDs and rebuild stale state
+
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_texture.cc
+@@ -262,7 +262,7 @@
+       return NULL;
+ 
+    so->base = *cso;
+-   so->seqno = util_idalloc_alloc(&fd6_context(ctx)->tex_ids);
++   so->seqno = util_idalloc_mt_alloc(&fd6_context(ctx)->tex_ids);
+ 
+    if (cso->min_mip_filter == PIPE_TEX_MIPFILTER_LINEAR)
+       miplinear = true;
+@@ -408,7 +408,7 @@
+ 
+    fd_screen_unlock(ctx->screen);
+ 
+-   util_idalloc_free(&fd6_ctx->tex_ids, samp->seqno);
++   util_idalloc_mt_free(&fd6_ctx->tex_ids, samp->seqno);
+ 
+    free(hwcso);
+ }
+@@ -424,7 +424,7 @@
+       return NULL;
+ 
+    so->base = *cso;
+-   so->seqno = util_idalloc_alloc(&fd6_ctx->tex_ids);
++   so->seqno = util_idalloc_mt_alloc(&fd6_ctx->tex_ids);
+    pipe_reference(NULL, &prsc->reference);
+    so->base.texture = prsc;
+    so->base.reference.count = 1;
+@@ -579,7 +579,7 @@
+       return;
+ 
+    for (unsigned i = 0; i < nr; i++) {
+-      struct fd6_pipe_sampler_view *so = fd6_pipe_sampler_view(views[i + start]);
++      struct fd6_pipe_sampler_view *so = fd6_pipe_sampler_view(views[i]);
+ 
+       if (!so)
+          continue;
+@@ -609,7 +609,7 @@
+ 
+    pipe_resource_reference(&view->base.texture, NULL);
+ 
+-   util_idalloc_free(&fd6_context(ctx)->tex_ids, view->seqno);
++   util_idalloc_mt_free(&fd6_context(ctx)->tex_ids, view->seqno);
+ 
+    free(view);
+ }
+@@ -837,13 +837,27 @@
+ 
+    if (entry) {
+       state = (struct fd6_texture_state *)entry->data;
++      /* A hit is usable only when the descriptor generations also match.
++       * Remove the stale entry before refreshing views: a refresh can
++       * invalidate other entries with the same view.
++       */
++      bool valid = true;
+       for (unsigned i = 0; i < tex->num_textures; i++) {
+          uint16_t seqno = tex->textures[i] ?
+                fd_resource(tex->textures[i]->texture)->seqno : 0;
+-
+-         assert(state->view_rsc_seqno[i] == seqno);
+-      }
+-      goto out_unlock;
++         if (state->view_rsc_seqno[i] != seqno) {
++            valid = false;
++            break;
++         }
++      }
++      if (likely(valid))
++         goto out_unlock;
++
++      remove_tex_entry(fd6_ctx, entry);
++      for (unsigned i = 0; i < tex->num_textures; i++) {
++         if (tex->textures[i])
++            fd6_sampler_view_update<CHIP>(ctx, fd6_pipe_sampler_view(tex->textures[i]));
++      }
+    }
+ 
+    state = CALLOC_STRUCT(fd6_texture_state);
+@@ -933,9 +947,7 @@
+    fd_context_add_private_bo(ctx, fd6_ctx->bcolor_mem);
+ 
+    fd6_ctx->tex_cache = _mesa_hash_table_create(NULL, tex_key_hash, tex_key_equals);
+-   util_idalloc_init(&fd6_ctx->tex_ids, 256);
+-   /* Zero in a texture cache key denotes an unbound sampler or view. */
+-   util_idalloc_reserve(&fd6_ctx->tex_ids, 0);
++   util_idalloc_mt_init(&fd6_ctx->tex_ids, 256, true);
+ }
+ FD_GENX(fd6_texture_init);
+ 
+@@ -953,7 +965,7 @@
+ 
+    fd_screen_unlock(ctx->screen);
+ 
+-   util_idalloc_fini(&fd6_ctx->tex_ids);
++   util_idalloc_mt_fini(&fd6_ctx->tex_ids);
+    ralloc_free(fd6_ctx->tex_cache);
+    fd_bo_del(fd6_ctx->bcolor_mem);
+    ralloc_free(fd6_ctx->bcolor_cache);
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.h
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_texture.h
+@@ -48,7 +48,7 @@
+ struct fd6_sampler_stateobj {
+    struct pipe_sampler_state base;
+    uint32_t descriptor[4];
+-   uint16_t seqno;
++   uint32_t seqno;
+ };
+ 
+ static inline struct fd6_sampler_stateobj *
+@@ -59,7 +59,7 @@
+ 
+ struct fd6_pipe_sampler_view {
+    struct pipe_sampler_view base;
+-   uint16_t seqno;
++   uint32_t seqno;
+ 
+    /* TEX_CONST descriptor */
+    uint32_t descriptor[FDL6_TEX_CONST_DWORDS];
+@@ -90,8 +90,8 @@
+  */
+ 
+ struct fd6_texture_key {
+-   uint16_t view_seqno[16];
+-   uint16_t samp_seqno[16];
++   uint32_t view_seqno[16];
++   uint32_t samp_seqno[16];
+    uint8_t type;
+ };
+ 
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_context.h
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_context.h
+@@ -115,7 +115,7 @@
+    struct hash_table *bcolor_cache;
+    struct fd_bo *bcolor_mem;
+ 
+-   struct util_idalloc tex_ids;
++   struct util_idalloc_mt tex_ids;
+    struct hash_table *tex_cache;
+    bool tex_cache_needs_invalidate;
+ 
