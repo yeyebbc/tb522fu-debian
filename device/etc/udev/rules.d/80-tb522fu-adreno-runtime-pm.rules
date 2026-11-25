@@ -1,0 +1,2 @@
+# Avoid repeated GPU resume waits during bursts of compositor timestamp queries.
+ACTION=="bind", SUBSYSTEM=="platform", KERNEL=="3d00000.gpu", DRIVER=="adreno", ENV{OF_COMPATIBLE_0}=="qcom,adreno-44050001", ATTR{power/autosuspend_delay_ms}="600"
