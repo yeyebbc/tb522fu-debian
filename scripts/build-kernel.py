@@ -202,6 +202,7 @@ def main():
     run(['python3', ROOT / 'tests/check_pci_hibernation.py', source])
     run(['python3', ROOT / 'tests/check_noirq_restore.py', source])
     run(['python3', ROOT / 'tests/check_hibernate_wake_irqs.py', source])
+    run(['python3', ROOT / 'tests/check_y900_fdt_reclaim.py', source])
     epoch = capture(['git', '-C', source, 'show', '-s', '--format=%ct', 'HEAD'])
     os.environ.update(SOURCE_DATE_EPOCH=epoch, KBUILD_BUILD_TIMESTAMP='@' + epoch,
                       KBUILD_BUILD_USER='builder', KBUILD_BUILD_HOST='tb522fu-ci',
@@ -336,8 +337,6 @@ def main():
             cmdline = cmdline.replace(' qcom_scm.probe_edl_return=1', '')
             cmdline = cmdline.replace(' qcom_scm.probe_seconds=600', '')
             cmdline = cmdline.replace(' loglevel=7', ' ' + ' '.join(INSTALLED_SPLASH_ARGS), 1)
-            # Keep the first restore errors through repeated device recovery.
-            cmdline += ' log_buf_len=4M'
         # CI24 verified Wi-Fi initialization and real 5 GHz traffic. Both disk
         # profiles now exercise normal coldplug, retaining the accepted keyboard
         # in peripheral tests. Native display coldplug is part of the wake candidate;
@@ -426,6 +425,8 @@ def main():
     assert '# CONFIG_PM_TEST_SUSPEND is not set' in config
     assert '# CONFIG_RTC_HCTOSYS is not set' in config
     assert '# CONFIG_RTC_SYSTOHC is not set' in config
+    assert 'CONFIG_SWIOTLB_DEFAULT_SIZE_MB=4' in config
+    assert 'CONFIG_SWIOTLB_DYNAMIC=y' in config
     cmdline = json.loads(next(s.split('=', 1)[1] for s in config
                              if s.startswith('CONFIG_CMDLINE=')))
     assert 'dyndbg=' not in cmdline
@@ -435,7 +436,7 @@ def main():
     assert [arg for arg in cmdline.split() if arg.startswith('console=')] == (
         ['console=ttyGS1', 'console=tty0'] if disk else ['console=tty0'])
     assert ('msm.dpu_linear_scanout=1' in cmdline.split()) == (args.profile == 'disk-test')
-    assert ('log_buf_len=4M' in cmdline.split()) == (args.profile == 'installed')
+    assert 'log_buf_len=4M' not in cmdline.split()
     assert set(INSTALLED_SPLASH_ARGS).intersection(cmdline.split()) == (
         set(INSTALLED_SPLASH_ARGS) if args.profile == 'installed' else set())
     assert ('loglevel=7' in cmdline.split()) == (args.profile != 'installed')
@@ -504,6 +505,11 @@ def main():
         ('/soc@0/remoteproc@6800000/glink-edge/gpr', 'status', 's', 'okay'),
     ]:
         assert capture(['fdtget', '-t', typ, dtb, node, prop]) == expected, (node, prop)
+    reserved_nodes = set(capture(['fdtget', '-l', dtb, '/reserved-memory']).splitlines())
+    for dropped in ('mpss@8ba00000', 'qdss@82800000', 'trust-ui-vm@f3800000', 'oem-vm@f7c00000'):
+        assert dropped not in reserved_nodes, dropped
+    assert capture(['fdtget', '-t', 'x', dtb, '/reserved-memory/framebuffer@fc800000', 'reg']) == '0 fc800000 0 2b00000'
+    assert 'adsp-rpc-remote-heap' in reserved_nodes
     # Check board-specific speaker wiring and the first-test gain cap.
     assert capture(['fdtget', '-t', 's', dtb, '/sound', 'model']) == 'TB522FU'
     # Stock WCD939x rails and pin routing: do not import MTP voltages.

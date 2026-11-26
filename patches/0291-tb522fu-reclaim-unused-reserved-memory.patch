@@ -1,0 +1,142 @@
+arm64: tb522fu: reclaim unused firmware and board reserved-memory regions
+
+Skip dynamic size/alloc-ranges firmware /reserved-memory nodes during
+early FDT merge instead of copying them into unreferenced non-reusable
+firmware-allocation-* holes (542 MiB). Also drop the unused HLOS-owned
+mpss@8ba00000 (246 MiB), oem-vm@f7c00000 (76 MiB), trust-ui-vm@f3800000
+(68 MiB), and qdss@82800000 (32 MiB) reservations from the board DTS and
+skip re-injecting qdss/trust-ui-vm/oem-vm from the firmware FDT when
+they lie inside firmware /memory.
+
+Preserve all firmware carveouts outside /memory (including the 4 KiB
+MPSS stub at 0x8ba00000) and retain framebuffer@fc800000 (43 MiB) for
+the early boot splash.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+index 264b1dfcc..014d07d79 100644
+--- a/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
++++ b/arch/arm64/boot/dts/qcom/sm8750-lenovo-y900-acm.dts
+@@ -1107,3 +1107,19 @@ bluetooth {
+ &system_pd {
+ 	/delete-property/ domain-idle-states;
+ };
++
++/*
++ * Reclaim unused HLOS-owned reserved-memory regions while preserving the
++ * 43 MiB boot splash framebuffer and all firmware-carved regions outside
++ * /memory (including the 4 KiB MPSS stub at 0x8ba00000).
++ */
++&remoteproc_mpss {
++	/delete-property/ memory-region;
++};
++
++&{/reserved-memory} {
++	/delete-node/ qdss@82800000;
++	/delete-node/ mpss@8ba00000;
++	/delete-node/ trust-ui-vm@f3800000;
++	/delete-node/ oem-vm@f7c00000;
++};
+diff --git a/arch/arm64/kernel/y900_acm_fdt.h b/arch/arm64/kernel/y900_acm_fdt.h
+index f6bb48345..f09c22318 100644
+--- a/arch/arm64/kernel/y900_acm_fdt.h
++++ b/arch/arm64/kernel/y900_acm_fdt.h
+@@ -24,6 +24,64 @@ static int __init y900_acm_copy_property(const void *source, int source_node,
+  return fdt_setprop(target, target_node, name, value, length);
+ }
+ 
++static bool __init y900_acm_range_in_firmware_memory(const void *firmware,
++                                                     uint64_t address,
++                                                     uint64_t size)
++{
++ int node, length, offset;
++ const char *type;
++ const fdt64_t *cells;
++ uint64_t end, base, span;
++
++ if (!size || address + size < address)
++  return false;
++ end = address + size;
++ fdt_for_each_subnode(node, firmware, 0) {
++  type = fdt_getprop(firmware, node, "device_type", NULL);
++  if (!type || strcmp(type, "memory"))
++   continue;
++  cells = fdt_getprop(firmware, node, "reg", &length);
++  if (!cells || length <= 0 || length % 16)
++   continue;
++  for (offset = 0; offset < length / 16; offset++) {
++   base = fdt64_ld(&cells[offset * 2]);
++   span = fdt64_ld(&cells[offset * 2 + 1]);
++   if (!span || base + span < base)
++    continue;
++   if (base <= address && end <= base + span)
++    return true;
++  }
++ }
++ return false;
++}
++
++static bool __init y900_acm_is_reclaimable_region(const void *firmware,
++                                                  const void *region,
++                                                  int length)
++{
++ static const struct {
++  uint64_t address;
++  uint64_t size;
++ } reclaimed[] = {
++  { 0x0082800000ULL, 0x02000000ULL }, /* qdss@82800000 */
++  { 0x00f3800000ULL, 0x04400000ULL }, /* trust-ui-vm@f3800000 */
++  { 0x00f7c00000ULL, 0x04c00000ULL }, /* oem-vm@f7c00000 */
++ };
++ const fdt64_t *cells = region;
++ uint64_t address, size;
++ int index;
++
++ if (length != 16)
++  return false;
++ address = fdt64_ld(&cells[0]);
++ size = fdt64_ld(&cells[1]);
++ for (index = 0; index < (int)(sizeof(reclaimed) / sizeof(reclaimed[0])); index++) {
++  if (address == reclaimed[index].address && size == reclaimed[index].size)
++   return y900_acm_range_in_firmware_memory(firmware, address, size);
++ }
++ return false;
++}
++
+ static int __init y900_acm_merge_fdt(const void *firmware, const void *board,
+                                    void *target, int capacity)
+ {
+@@ -115,31 +173,12 @@ static int __init y900_acm_merge_fdt(const void *firmware, const void *board,
+    if (status && strcmp(status, "okay") && strcmp(status, "ok"))
+     continue;
+    region = fdt_getprop(firmware, node, "reg", &length);
+-   if (!region) {
+-    static const char * const allocation_properties[] = {
+-     "size", "alignment", "alloc-ranges", "no-map",
+-    };
+-
+-    if (!fdt_getprop(firmware, node, "size", NULL))
+-     continue;
+-    parent = fdt_path_offset(target, "/reserved-memory");
+-    if (parent < 0)
+-     return parent;
+-    snprintf(name, sizeof(name), "firmware-allocation-%x", node);
+-    target_node = fdt_add_subnode(target, parent, name);
+-    if (target_node < 0)
+-     return target_node;
+-    for (index = 0; index < (int)(sizeof(allocation_properties) /
+-                                sizeof(allocation_properties[0])); index++) {
+-     result = y900_acm_copy_property(firmware, node, target,
+-                                     target_node, allocation_properties[index]);
+-     if (result)
+-      return result;
+-    }
++   if (!region)
+     continue;
+-   }
+    if (length <= 0 || length % 16)
+     return -FDT_ERR_BADVALUE;
++   if (y900_acm_is_reclaimable_region(firmware, region, length))
++    continue;
+    parent = fdt_path_offset(target, "/reserved-memory");
+    if (parent < 0)
+     return parent;

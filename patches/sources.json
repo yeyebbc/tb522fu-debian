@@ -1306,5 +1306,13 @@
     "license": "Original GPL-2.0 kernel source license retained",
     "scope": "Poll audio firmware readiness before binding and limit the cached state to the active service.",
     "hardware_tested": true
+  },
+  "0291-tb522fu-reclaim-unused-reserved-memory.patch": {
+    "source": "TB522FU live /sys/firmware/devicetree/base reserved-memory audit",
+    "reference": "https://github.com/arkylin/y900-linux/blob/eccf7f8cde20924b8a22654f525f73f3cec0829e/arch/arm64/kernel/y900_acm_fdt.h",
+    "sha256": "7eefd2c66a6b17081ed507612f8923d24837f6bf34d7d43a2cb72e3641dab994",
+    "license": "Original GPL-2.0/BSD-3-Clause kernel file licenses retained",
+    "scope": "Drop unreferenced dynamic firmware-allocation-* FDT reservations (542 MiB) and reclaim unused HLOS-owned mpss, oem-vm, trust-ui-vm, and qdss regions (422 MiB) while keeping boot splash framebuffer@fc800000 and all firmware carveouts outside /memory.",
+    "hardware_tested": false
   }
 }

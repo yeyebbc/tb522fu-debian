@@ -172,7 +172,8 @@
     "patches/0287-tb522fu-cold-start-gmu-after-hibernation.patch",
     "patches/0288-msm-stop-submission-on-gpu-start-failure.patch",
     "patches/0289-tb522fu-restart-ufs-link-across-hibernation.patch",
-    "patches/0290-q6apm-wait-for-dsp-readiness.patch"
+    "patches/0290-q6apm-wait-for-dsp-readiness.patch",
+    "patches/0291-tb522fu-reclaim-unused-reserved-memory.patch"
   ],
-  "patched_tree": "2075addbcd51e28d9e23fc0edd5ef564a46277dd"
+  "patched_tree": "f27cd4c2d278894983770ed0c71e3e71d139b216"
 }
