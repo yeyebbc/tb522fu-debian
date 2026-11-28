@@ -173,7 +173,8 @@
     "patches/0288-msm-stop-submission-on-gpu-start-failure.patch",
     "patches/0289-tb522fu-restart-ufs-link-across-hibernation.patch",
     "patches/0290-q6apm-wait-for-dsp-readiness.patch",
-    "patches/0291-tb522fu-reclaim-unused-reserved-memory.patch"
+    "patches/0291-tb522fu-reclaim-unused-reserved-memory.patch",
+    "patches/0292-sm8750-adreno-smmu-stock-interrupts.patch"
   ],
-  "patched_tree": "f27cd4c2d278894983770ed0c71e3e71d139b216"
+  "patched_tree": "39f480e68f2800eae29e0ba3b6df796ee6a164c3"
 }

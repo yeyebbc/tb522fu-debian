@@ -1,0 +1,52 @@
+arm64: dts: qcom: sm8750: use stock Adreno SMMU interrupt numbers
+
+The GPU SMMU interrupt list was copied from a platform whose SPI numbers
+differ by one. Lenovo's stock device tree lists global SPI 674, context
+banks 678..688 and the later SPIs 660, 662, 665, 666, 667, 669, 670 and
+700. With the previous map, a context-bank-0 fault arrived on an IRQ
+that the driver assigned to bank 1, so the handler checked the wrong
+bank, left the fault asserted and the line was disabled as spurious.
+
+Replace the 20 differing entries with the stock values; the other six
+(422, 476, 574..577) already match.
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8750.dtsi b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+--- a/arch/arm64/boot/dts/qcom/sm8750.dtsi
++++ b/arch/arm64/boot/dts/qcom/sm8750.dtsi
+@@ -2188,8 +2188,7 @@
+ 
+ 			#iommu-cells = <2>;
+ 			#global-interrupts = <1>;
+-			interrupts = <GIC_SPI 673 IRQ_TYPE_LEVEL_HIGH>,
+-				     <GIC_SPI 677 IRQ_TYPE_LEVEL_HIGH>,
++			interrupts = <GIC_SPI 674 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 678 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 679 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 680 IRQ_TYPE_LEVEL_HIGH>,
+@@ -2200,20 +2199,21 @@
+ 				     <GIC_SPI 685 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 686 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 687 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 688 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 422 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 476 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 574 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 575 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 576 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 577 IRQ_TYPE_LEVEL_HIGH>,
+-				     <GIC_SPI 659 IRQ_TYPE_LEVEL_HIGH>,
+-				     <GIC_SPI 661 IRQ_TYPE_LEVEL_HIGH>,
+-				     <GIC_SPI 664 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 660 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 662 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 665 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 666 IRQ_TYPE_LEVEL_HIGH>,
+-				     <GIC_SPI 668 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 667 IRQ_TYPE_LEVEL_HIGH>,
+ 				     <GIC_SPI 669 IRQ_TYPE_LEVEL_HIGH>,
+-				     <GIC_SPI 699 IRQ_TYPE_LEVEL_HIGH>;
++				     <GIC_SPI 670 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 700 IRQ_TYPE_LEVEL_HIGH>;
+ 
+ 			clocks = <&gpucc GPU_CC_HLOS1_VOTE_GPU_SMMU_CLK>,
+ 				 <&gcc GCC_GPU_GEMNOC_GFX_CLK>,
