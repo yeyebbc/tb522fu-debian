@@ -1,0 +1,53 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] phy: qcom: Hold both TB522FU UFS PHY resets during calibration
+
+Acquire the host-provided reset at PHY init on the SM8750 Lenovo Y900.
+Hold it and PCS SW_RESET around the existing calibration tables, then
+release PCS before the outer reset. Retain the existing PCS-ready poll
+and timeout. Other configurations still exercise only their original
+reset mechanism.
+
+Reference: Lenovo SM8750 kernel 210981a0ad74,
+ drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-sun.c
+
+Signed-off-by: Codex <codex@localhost>
+---
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+index 901b1661c00d1fb2a6300050b70d47db6d428c43..c275516bd5eab9068944e330f8710ca085a9ce62 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+@@ -2097,16 +2097,20 @@ static int qmp_ufs_phy_calibrate(struct phy *phy)
+ 	if (ret)
+ 		return ret;
+ 
+-	qmp_ufs_init_registers(qmp, cfg);
++	/* On Sun the controller holds reset while the PCS is programmed. */
++	if (qmp->ufs_reset && !cfg->no_pcs_sw_reset)
++		qphy_setbits(pcs, cfg->regs[QPHY_SW_RESET], SW_RESET);
+ 
+-	ret = reset_control_deassert(qmp->ufs_reset);
+-	if (ret)
+-		return ret;
++	qmp_ufs_init_registers(qmp, cfg);
+ 
+ 	/* Pull PHY out of reset state */
+ 	if (!cfg->no_pcs_sw_reset)
+ 		qphy_clrbits(pcs, cfg->regs[QPHY_SW_RESET], SW_RESET);
+ 
++	ret = reset_control_deassert(qmp->ufs_reset);
++	if (ret)
++		return ret;
++
+ 	/* start SerDes */
+ 	qphy_setbits(pcs, cfg->regs[QPHY_START_CTRL], SERDES_START);
+ 
+@@ -2159,7 +2163,8 @@ static int qmp_ufs_phy_init(struct phy *phy)
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 	int ret;
+ 
+-	if (!cfg->no_pcs_sw_reset)
++	if (!cfg->no_pcs_sw_reset &&
++	    !(cfg == &sm8750_ufsphy_cfg && of_machine_is_compatible("lenovo,y900")))
+ 		return 0;
+ 
+ 	/*
