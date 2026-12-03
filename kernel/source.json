@@ -174,7 +174,8 @@
     "patches/0289-tb522fu-restart-ufs-link-across-hibernation.patch",
     "patches/0290-q6apm-wait-for-dsp-readiness.patch",
     "patches/0291-tb522fu-reclaim-unused-reserved-memory.patch",
-    "patches/0292-sm8750-adreno-smmu-stock-interrupts.patch"
+    "patches/0292-sm8750-adreno-smmu-stock-interrupts.patch",
+    "patches/0294-tb522fu-sun-ufs-phy-analog-pull-down.patch"
   ],
-  "patched_tree": "39f480e68f2800eae29e0ba3b6df796ee6a164c3"
+  "patched_tree": "e5701109172c0eb7ab77be93036faa9be35b7cba"
 }

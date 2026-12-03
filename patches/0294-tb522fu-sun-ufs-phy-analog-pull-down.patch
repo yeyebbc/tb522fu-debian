@@ -1,0 +1,65 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] phy: qcom: Sequence TB522FU UFS lane pull-down around analog power
+
+Use the V7 RX register map already used by the SM8750 lane tables. On
+the Lenovo Y900 set CLOCK_EDGE on both lanes after analog shutdown and
+clear it before analog startup, with the PHY clocks and supplies
+enabled. Keep existing genpd ownership and calibration.
+
+Reference: Lenovo SM8750 kernel 210981a0ad74,
+ drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-sun.c
+
+Signed-off-by: Codex <codex@localhost>
+---
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+index 901b1661c00d1fb2a6300050b70d47db6d428c43..f5e1df4795313dde9252f2fa71f7592fede3cbe1 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+@@ -38,6 +38,8 @@
+ /* QPHY_PCS_READY_STATUS bit */
+ #define PCS_READY				BIT(0)
+ 
++#define RX_INTERFACE_MODE_CLOCK_EDGE		BIT(6)
++
+ #define PHY_INIT_COMPLETE_TIMEOUT		10000
+ 
+ #define NUM_OVERLAY				2
+@@ -2059,6 +2061,22 @@ static void qmp_ufs_init_registers(struct qmp_ufs *qmp, const struct qmp_phy_cfg
+ 		qmp_ufs_init_all(qmp, &cfg->tbls_hs_b);
+ }
+ 
++static void qmp_ufs_set_tx_pull_down(struct qmp_ufs *qmp, bool enable)
++{
++	unsigned int reg = QSERDES_UFS_V7_RX_INTERFACE_MODE;
++
++	if (qmp->cfg != &sm8750_ufsphy_cfg || !of_machine_is_compatible("lenovo,y900"))
++		return;
++
++	if (enable) {
++		qphy_setbits(qmp->rx, reg, RX_INTERFACE_MODE_CLOCK_EDGE);
++		qphy_setbits(qmp->rx2, reg, RX_INTERFACE_MODE_CLOCK_EDGE);
++	} else {
++		qphy_clrbits(qmp->rx, reg, RX_INTERFACE_MODE_CLOCK_EDGE);
++		qphy_clrbits(qmp->rx2, reg, RX_INTERFACE_MODE_CLOCK_EDGE);
++	}
++}
++
+ static int qmp_ufs_power_on(struct phy *phy)
+ {
+ 	struct qmp_ufs *qmp = phy_get_drvdata(phy);
+@@ -2076,6 +2094,7 @@ static int qmp_ufs_power_on(struct phy *phy)
+ 	if (ret)
+ 		goto err_disable_regulators;
+ 
++	qmp_ufs_set_tx_pull_down(qmp, false);
+ 	qphy_setbits(pcs, cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL], SW_PWRDN);
+ 	return 0;
+ 
+@@ -2129,6 +2148,7 @@ static int qmp_ufs_power_off(struct phy *phy)
+ 	/* Put PHY into POWER DOWN state: active low */
+ 	qphy_clrbits(qmp->pcs, cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL],
+ 			SW_PWRDN);
++	qmp_ufs_set_tx_pull_down(qmp, true);
+ 
+ 	clk_bulk_disable_unprepare(qmp->num_clks, qmp->clks);
+ 
