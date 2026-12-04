@@ -727,6 +727,27 @@ A temporary userspace timer invoked the Linux helper during acceptance; it is
 not included in the production overlay or kernel. The Magisk GUI Action and
 Linux desktop launcher still need user-session acceptance.
 
+### CI121 native suspend (experimental opt-in)
+
+The installed CI121 build ([run 121](https://github.com/yeyebbc/tb522fu-debian/actions/runs/47091104618))
+keeps CPU and cluster idle states but omits the system SS3 state. One unplugged
+GNOME greeter test slept for about 20 seconds, then the RTC woke the same
+kernel and the display came back. This does not establish long-duration or
+power-button wake reliability.
+
+On a tablet running that exact CI121 build, install
+`device/s2idle/90-tb522fu-s2idle.conf` under `/etc/systemd/sleep.conf.d/` and
+unmask only `sleep.target` and `suspend.target`. Keep the three hibernation
+targets masked. Disable `backlight-sleep@tb522fu.local` and
+`hibernate-sleep@tb522fu.local` if enabled so GNOME uses its native Suspend
+action. The separate backlight compatibility overlay for ordinary locking
+and blanking can stay installed. This policy selects only `mem` with `s2idle`
+and does not change lid or power-key settings.
+
+To roll back the policy, mask `sleep.target` and `suspend.target` again, remove
+the added drop-in, and restore the previous GNOME extension selection. Do this
+before testing a different kernel or re-enabling disk hibernation.
+
 ## Combined Wi-Fi and speaker candidate
 
 CI25 started Wi-Fi and keyboard automatically on one tablet and reconnected
